@@ -6,8 +6,8 @@ const { LANG_NAMES, MS_ENTRE_IMAGENES } = require('../utils/constantes');
 const { ejecutarConLimite, crearLimitadorTiempo, esperar } = require('../utils/concurrencia');
 const { llamarOpenAIImagen, llamarGoogleImagen } = require('./imagenes');
 const { renderPrompt } = require('../utils/prompts');
+const { cargarPerfilLargo } = require('./perfilesLargo');
 
-const DIR_PROMPTS = path.join(__dirname, '..', 'prompts', 'largo');
 const ESCENAS_POR_LOTE = 12;
 const CONCURRENCIA_LOTES = 3;
 // Spacing throttles the rate; concurrency only caps in-flight requests (each takes 15–40 s).
@@ -27,7 +27,9 @@ const FORMATOS = {
 };
 const formatoDe = orientacion => FORMATOS[orientacion] || FORMATOS.horizontal;
 
-const leerPrompt = nombre => fs.readFileSync(path.join(DIR_PROMPTS, nombre), 'utf-8');
+// Callers without a profile (course videos, old jobs) keep the built-in language profile
+const perfilDe = perfil => perfil || cargarPerfilLargo();
+const claveFormato = formato => (formato === 'dialogo' ? 'dialogo' : 'monologo');
 
 /**
  * Agrupa la línea de tiempo por oraciones en escenas de ~segundosObjetivo sin cruzar secciones.
@@ -68,14 +70,14 @@ function agruparEscenas(segmentos, segundosObjetivo, duracionTotal) {
   }));
 }
 
-async function generarGuiaEstilo({ titulo, tema, idioma, nivel, formato, secciones }) {
-  const personajes = formato === 'dialogo'
-    ? 'two recurring characters that appear in most scenes: "F", a female teacher who explains, and "M", a male learner who asks and practices. Describe both precisely (age, hair, clothing, colors) so they look identical in every image.'
-    : 'optionally one recurring teacher/guide character; describe precisely if used.';
-  const prompt = renderPrompt(leerPrompt('director-estilo.txt'), {
+async function generarGuiaEstilo({ titulo, tema, idioma, nivel, formato, secciones, perfil }) {
+  const f = claveFormato(formato);
+  const personajes = perfil.textos.personajes[f];
+  const prompt = renderPrompt(perfil.prompts.directorEstilo, {
+    tono: perfil.tono, nombre_nicho: perfil.nombreNicho,
     titulo, tema, nivel,
     idioma: LANG_NAMES[idioma],
-    formato: formato === 'dialogo' ? 'two-voice dialogue' : 'single narrator',
+    formato: perfil.textos.formatoArte[f],
     secciones: secciones.map((s, i) => `${i + 1}. ${s.titulo}`).join('\n'),
     personajes,
   });
@@ -93,13 +95,14 @@ function limpiarTextoPantalla(texto) {
   return String(texto || '').replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, MAX_CHARS_TEXTO);
 }
 
-async function dirigirLote(lote, guia, { titulo, idioma, formato }) {
-  const prompt = renderPrompt(leerPrompt('director-escenas.txt'), {
+async function dirigirLote(lote, guia, { titulo, idioma, formato, perfil }) {
+  const prompt = renderPrompt(perfil.prompts.directorEscenas, {
+    tono: perfil.tono, nombre_nicho: perfil.nombreNicho,
     titulo,
     idioma: LANG_NAMES[idioma],
     guia: textoGuia(guia),
     cantidad: lote.length,
-    formatoNota: formato === 'dialogo' ? 'F = female teacher, M = male learner' : 'single narrator',
+    formatoNota: perfil.textos.formatoNota[claveFormato(formato)],
     escenas: lote.map((e, i) => `Scene ${i + 1}:\n"""${e.texto}"""`).join('\n\n'),
   });
   const resp = JSON.parse(await chat(prompt, { maxTokens: 400 * lote.length, temperature: 0.7, json: true }));
@@ -107,7 +110,7 @@ async function dirigirLote(lote, guia, { titulo, idioma, formato }) {
   lote.forEach((e, i) => {
     const item = items.find(it => Number(it.n) === i + 1) || items[i] || {};
     e.prompt = String(item.prompt || '').trim()
-      || `A scene illustrating this part of the lesson: ${e.texto.slice(0, 300)}`;
+      || `${perfil.textos.promptRespaldo} ${e.texto.slice(0, 300)}`;
     e.textoPantalla = limpiarTextoPantalla(item.texto);
   });
 }
@@ -115,8 +118,10 @@ async function dirigirLote(lote, guia, { titulo, idioma, formato }) {
 /**
  * Paso agéntico: define la guía de estilo del video y un prompt + texto en pantalla por escena.
  * Muta cada escena añadiendo { prompt, textoPantalla }.
+ * @param {object} ctx - { titulo, tema, idioma, nivel, formato, secciones, perfil? } (perfil default: idiomas)
  */
 async function dirigirArte(escenas, ctx) {
+  ctx = { ...ctx, perfil: perfilDe(ctx.perfil) };
   const guia = await generarGuiaEstilo(ctx);
   const lotes = [];
   for (let i = 0; i < escenas.length; i += ESCENAS_POR_LOTE) lotes.push(escenas.slice(i, i + ESCENAS_POR_LOTE));
@@ -172,7 +177,7 @@ function esBloqueoContenido(err) {
   return /filtro de seguridad|moderation|safety|content_policy/i.test(err.message || '');
 }
 
-async function generarEscena(e, guia, generar, ruta, orientacion) {
+async function generarEscena(e, guia, generar, ruta, orientacion, escenaRespaldo) {
   let prompt = componerPrompt(guia, e, orientacion);
   for (let intento = 1; intento <= INTENTOS_IMAGEN; intento++) {
     try {
@@ -185,7 +190,7 @@ async function generarEscena(e, guia, generar, ruta, orientacion) {
       console.error(`[escenasLargo] escena ${e.n} intento ${intento}: ${err.message}`);
       if (esBloqueoContenido(err)) {
         // Fall back to the style guide alone: the scene prompt is what usually trips the filter.
-        prompt = `${guia.estilo}\n\nScene: a calm, neutral classroom or study setting that fits the lesson mood.\n\nNo text, letters or logos. ${formatoDe(orientacion).composicion}`;
+        prompt = `${guia.estilo}\n\nScene: ${escenaRespaldo}.\n\nNo text, letters or logos. ${formatoDe(orientacion).composicion}`;
       } else if (!esTransitorio(err)) {
         return;
       }
@@ -201,8 +206,9 @@ async function generarEscena(e, guia, generar, ruta, orientacion) {
  * Genera una imagen por escena con backoff ante límites de cuota y una pasada de rescate
  * secuencial para las fallidas. Lo que siga fallando reutiliza la imagen vecina.
  */
-async function generarImagenesEscenas(escenas, guia, { apiImagen, modeloImagen, dir, orientacion, calidad = 'medium' }, onProgreso) {
+async function generarImagenesEscenas(escenas, guia, { apiImagen, modeloImagen, dir, orientacion, calidad = 'medium', perfil }, onProgreso) {
   const formato = formatoDe(orientacion);
+  const { escenaRespaldo } = perfilDe(perfil).textos;
   fs.mkdirSync(dir, { recursive: true });
   const turno = crearLimitadorTiempo(MS_ENTRE_IMAGENES);
   const generar = async prompt => {
@@ -215,7 +221,7 @@ async function generarImagenesEscenas(escenas, guia, { apiImagen, modeloImagen, 
 
   let hechos = 0;
   await ejecutarConLimite(escenas.map(e => async () => {
-    await generarEscena(e, guia, generar, rutaDe(e), orientacion);
+    await generarEscena(e, guia, generar, rutaDe(e), orientacion, escenaRespaldo);
     hechos++;
     if (onProgreso) onProgreso(hechos, escenas.length);
   }), CONCURRENCIA_IMAGENES);
@@ -224,7 +230,7 @@ async function generarImagenesEscenas(escenas, guia, { apiImagen, modeloImagen, 
   if (pendientes.length) {
     console.warn(`[escenasLargo] rescate: ${pendientes.length} escenas fallidas, reintentando en serie`);
     await esperar(PAUSA_RESCATE_MS);
-    for (const e of pendientes) await generarEscena(e, guia, generar, rutaDe(e), orientacion);
+    for (const e of pendientes) await generarEscena(e, guia, generar, rutaDe(e), orientacion, escenaRespaldo);
   }
 
   const conImagen = escenas.filter(e => e.imagen);

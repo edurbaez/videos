@@ -15,8 +15,20 @@ const COINCIDENCIA_EJEMPLO = 0.85;
 const COINCIDENCIA_QUIZ = 0.6;
 const FRACCION_TABLA_RESPALDO = 0.35;
 const CALLOUT_MAX_SEG = 8;
+const PRINCIPIO_SEG = 4.5;
+const COINCIDENCIA_FRASE = 0.8;
+const COINCIDENCIA_CITA = 0.7;
+const COINCIDENCIA_PREGUNTA = 0.7;
+const CITA_MIN_SEG = 4;
+const FRACCION_PREGUNTA_RESPALDO = 0.8;
 
 const ETIQUETAS = { ejemplo: 'Ejemplo', tabla: 'Tabla', puntos: 'Puntos clave', quiz: 'Pregunta', capitulo: 'Capítulo' };
+const ETIQUETAS_EXTRA = { principio: 'Principio', cita: 'Cita', frase: '', pregunta: 'Para reflexionar' };
+// Keys of `visual` rendered when no profile is given (language lessons)
+const TARJETAS_IDIOMAS = ['puntosClave', 'ejemplos', 'tabla', 'quiz'];
+const TARJETAS_NUEVAS = ['principio', 'cita', 'frasesClave', 'pregunta'];
+// Full-screen / centered cards: callouts are hidden while they are on screen
+const CENTRADAS = new Set(['principio', 'cita', 'frase', 'pregunta']);
 
 /** Plain single-line text capped at `max` chars (rendered as React text nodes; this only bounds layout). */
 function corto(valor, max) {
@@ -122,7 +134,94 @@ function momentoTabla(segs, tabla) {
   return null;
 }
 
-function tarjetasSeccion(s, visual, lim, segs, ocupados, titulo) {
+/** Section words with times, punctuation-only tokens dropped: [{ texto, norm, inicio, fin }]. */
+function palabrasSeccion(segs) {
+  const res = [];
+  for (const g of segs) {
+    for (const p of g.palabras || []) {
+      const norm = normalizarToken(p?.texto ?? '');
+      if (norm && Number.isFinite(p.inicio)) res.push({ texto: String(p.texto).trim(), norm, inicio: p.inicio, fin: Math.max(p.inicio, Number(p.fin) || p.inicio) });
+    }
+  }
+  return res;
+}
+
+/**
+ * Locates a phrase spoken (almost) literally among the section words: in-order fuzzy match allowing
+ * a couple of extra or missing words. Returns { inicio, fin, palabras: [{ t, i, f }] } where
+ * `palabras` are the phrase's own words (display text) timed with the matched spoken words, or null.
+ */
+function localizarFrase(palabras, texto, umbral, minTokens = 2) {
+  const objetivo = String(texto || '').split(/\s+/).map(t => ({ t, norm: normalizarToken(t) })).filter(w => w.norm);
+  const n = objetivo.length;
+  if (n < minTokens || !palabras.length) return null;
+  const SALTO = 2;
+  let mejor = null;
+  for (let i = 0; i < palabras.length; i++) {
+    if (palabras[i].norm !== objetivo[0].norm && palabras[i].norm !== objetivo[1]?.norm) continue;
+    const asignadas = new Array(n).fill(-1);
+    let k = i;
+    let aciertos = 0;
+    for (let j = 0; j < n && k < palabras.length; j++) {
+      for (let x = k; x <= Math.min(palabras.length - 1, k + SALTO); x++) {
+        if (palabras[x].norm === objetivo[j].norm) { asignadas[j] = x; k = x + 1; aciertos++; break; }
+      }
+    }
+    const puntaje = aciertos / n;
+    if (puntaje >= umbral && (!mejor || puntaje > mejor.puntaje)) mejor = { puntaje, asignadas };
+    if (puntaje === 1) break;
+  }
+  if (!mejor) return null;
+  const { asignadas } = mejor;
+  // Unmatched phrase words borrow the timing of their nearest matched neighbours
+  const res = objetivo.map((w, j) => {
+    if (asignadas[j] >= 0) return { t: corto(w.t, 40), i: palabras[asignadas[j]].inicio, f: palabras[asignadas[j]].fin };
+    const prev = asignadas.slice(0, j).reverse().find(x => x >= 0);
+    const sig = asignadas.slice(j + 1).find(x => x >= 0);
+    const tiempo = prev !== undefined ? palabras[prev].fin : palabras[sig].inicio;
+    return { t: corto(w.t, 40), i: tiempo, f: tiempo };
+  });
+  for (let j = 1; j < res.length; j++) if (res[j].i < res[j - 1].i) res[j].i = res[j].f = res[j - 1].f;
+  const palabrasRes = res.map(w => ({ t: w.t, i: r2(w.i), f: r2(Math.max(w.i, w.f)) }));
+  return { inicio: palabrasRes[0].i, fin: palabrasRes[palabrasRes.length - 1].f, palabras: palabrasRes };
+}
+
+/** Cards of the motivational profile, placed before the classic ones (priority: cita > frase > pregunta). */
+function tarjetasMotivacion(visual, permitidas, lim, segs, poner) {
+  const palabras = palabrasSeccion(segs);
+  if (permitidas.has('cita') && visual.cita?.texto) {
+    const m = localizarFrase(palabras, visual.cita.texto, COINCIDENCIA_CITA, 3);
+    if (m) {
+      const tramo = m.fin - m.inicio;
+      const dur = Math.max(CITA_MIN_SEG, tramo + 2);
+      poner({ tipo: 'cita', texto: corto(visual.cita.texto, 220), autor: visual.cita.autor ? corto(visual.cita.autor, 60) : null },
+        { preferido: m.inicio - 0.2, desde: m.inicio - 0.6, hasta: m.inicio + 1, dur, durMin: Math.min(dur, CITA_MIN_SEG) });
+    }
+  }
+  if (permitidas.has('frasesClave')) {
+    for (const frase of (visual.frasesClave || []).slice(0, 3)) {
+      const m = localizarFrase(palabras, frase, COINCIDENCIA_FRASE, 2);
+      if (!m) continue;
+      const tramo = m.fin - m.inicio;
+      // Must start before the first word and last until the final word is said (kinetic sync)
+      poner({ tipo: 'frase', texto: corto(frase, 100), palabras: m.palabras },
+        { preferido: m.inicio - 0.25, desde: m.inicio - 0.6, hasta: m.inicio - 0.05, dur: Math.max(2.5, tramo + 1.5), durMin: tramo + 0.5 });
+    }
+  }
+  if (permitidas.has('pregunta') && visual.pregunta) {
+    const texto = corto(visual.pregunta, 160);
+    const m = localizarFrase(palabras, visual.pregunta, COINCIDENCIA_PREGUNTA, 3);
+    if (m) {
+      const dur = Math.min(9, Math.max(5, m.fin - m.inicio + 3));
+      poner({ tipo: 'pregunta', texto }, { preferido: m.inicio - 0.2, desde: m.inicio - 0.6, hasta: m.inicio + 1.5, dur, durMin: 4 });
+    } else {
+      const desde = lim.inicio + (lim.fin - lim.inicio) * FRACCION_PREGUNTA_RESPALDO;
+      poner({ tipo: 'pregunta', texto }, { preferido: desde, desde, hasta: lim.fin, dur: 6, durMin: 4 });
+    }
+  }
+}
+
+function tarjetasSeccion(s, visual, lim, segs, ocupados, titulo, permitidas) {
   const tarjetas = [];
   const poner = (tarjeta, opciones) => {
     const lugar = ubicar(ocupados, { limite: lim.fin - 0.3, ...opciones });
@@ -134,8 +233,10 @@ function tarjetasSeccion(s, visual, lim, segs, ocupados, titulo) {
     return t;
   };
 
+  tarjetasMotivacion(visual, permitidas, lim, segs, poner);
+
   // Spoken-anchored cards first (they only make sense when the line is heard), then the flexible ones.
-  if (visual.quiz) {
+  if (permitidas.has('quiz') && visual.quiz) {
     const m = buscarSegmento(segs, visual.quiz.pregunta, COINCIDENCIA_QUIZ, 3);
     if (m) {
       const t = poner({
@@ -145,14 +246,14 @@ function tarjetasSeccion(s, visual, lim, segs, ocupados, titulo) {
       if (t) t.revelar = r2(Math.min(t.fin - 2.5, Math.max(m.fin + 4, t.inicio + 4.5)));
     }
   }
-  for (const ej of visual.ejemplos || []) {
+  for (const ej of (permitidas.has('ejemplos') && visual.ejemplos) || []) {
     const m = buscarSegmento(segs, ej.texto, COINCIDENCIA_EJEMPLO);
     if (!m) continue;
     const dur = Math.min(9, Math.max(5.5, m.fin - m.inicio + 3.5));
     poner({ tipo: 'ejemplo', texto: corto(ej.texto, 140), traduccion: ej.traduccion ? corto(ej.traduccion, 140) : null },
       { preferido: m.inicio - 0.2, desde: m.inicio - 0.5, hasta: m.inicio + 1.5, dur, durMin: 4 });
   }
-  if (visual.tabla) {
+  if (permitidas.has('tabla') && visual.tabla) {
     const tabla = visual.tabla;
     const momento = momentoTabla(segs, tabla) ?? (lim.inicio + (lim.fin - lim.inicio) * FRACCION_TABLA_RESPALDO);
     const dur = Math.min(15, Math.max(10, 6 + 1.2 * tabla.filas.length));
@@ -162,7 +263,7 @@ function tarjetasSeccion(s, visual, lim, segs, ocupados, titulo) {
       filas: tabla.filas.slice(0, 8).map(f => f.slice(0, 5).map(c => corto(c, 40))),
     }, { preferido: momento, desde: lim.inicio, hasta: lim.fin, dur, durMin: 8 });
   }
-  if (visual.puntosClave?.length) {
+  if (permitidas.has('puntosClave') && visual.puntosClave?.length) {
     const puntos = visual.puntosClave.slice(0, 4).map(p => corto(p, 80));
     const dur = Math.min(12, Math.max(8, 5 + 1.5 * puntos.length));
     const preferido = lim.fin - 0.5 - dur;
@@ -182,24 +283,46 @@ function tarjetasSeccion(s, visual, lim, segs, ocupados, titulo) {
  * @param {object[]} p.segmentos  - [{ seccion, voz, texto, inicio, fin, palabras: [{ texto, inicio, fin }] }]
  * @param {object[]} p.escenas    - [{ inicio, fin, imagen, textoPantalla }]
  * @param {number}   p.duracion   - audio duration (s)
+ * @param {object}  [p.perfil]    - { id, tarjetas: keys of `visual` to render }; omitted = language lesson
  */
-function construirLineaTiempo({ titulo, secciones = [], capitulos = [], segmentos = [], escenas = [], duracion, fps = FPS, ancho = 1920, alto = 1080 }) {
+function construirLineaTiempo({ titulo, secciones = [], capitulos = [], segmentos = [], escenas = [], duracion, perfil, fps = FPS, ancho = 1920, alto = 1080 }) {
   const dur = Math.max(0.1, duracion);
   const lims = limitesSecciones(capitulos, dur, secciones.length);
+  const permitidas = new Set(Array.isArray(perfil?.tarjetas) ? perfil.tarjetas : TARJETAS_IDIOMAS);
+  const tema = typeof perfil?.id === 'string' && /^[a-z0-9_-]{1,40}$/.test(perfil.id) ? perfil.id : 'idiomas';
 
   const caps = lims.map((l, s) => ({ n: s + 1, titulo: corto(secciones[s]?.titulo ?? capitulos[s]?.titulo ?? '', 70), inicio: r2(l.inicio) }));
   const intro = { inicio: 0, fin: r2(Math.min(INTRO_SEG, dur)) };
-  const titulos = [intro, ...caps.slice(1).map(c => ({ inicio: c.inicio, fin: r2(Math.min(dur, c.inicio + CAPITULO_SEG)) }))];
+
+  // "Principle N" title cards replace the generic chapter card of their section (section 0: right after the intro)
+  const principios = [];
+  if (permitidas.has('principio')) {
+    lims.forEach((lim, s) => {
+      const p = secciones[s]?.visual?.principio;
+      if (!p?.titulo) return;
+      const inicio = s === 0 ? intro.fin : lim.inicio;
+      const fin = Math.min(inicio + PRINCIPIO_SEG, lim.fin - 0.3, dur);
+      if (fin - inicio < 2.5) return;
+      const numero = Number.isInteger(p.numero) && p.numero > 0 && p.numero < 1000 ? p.numero : s + 1;
+      principios.push({ tipo: 'principio', seccion: s, numero, titulo: corto(p.titulo, 70), inicio: r2(inicio), fin: r2(fin) });
+      if (s > 0) caps[s].oculto = true;
+    });
+  }
+  const conPrincipio = new Set(principios.map(p => p.seccion));
+  const titulos = [intro, ...caps.slice(1).filter((c, k) => !conPrincipio.has(k + 1)).map(c => ({ inicio: c.inicio, fin: r2(Math.min(dur, c.inicio + CAPITULO_SEG)) }))];
+  titulos.push(...principios.map(p => ({ inicio: p.inicio, fin: p.fin })));
+  titulos.sort((a, b) => a.inicio - b.inicio);
 
   const ocupados = titulos.map(t => ({ ...t }));
-  const tarjetas = [];
+  const tarjetas = [...principios];
   lims.forEach((lim, s) => {
     const visual = secciones[s]?.visual;
     if (!visual) return;
     const segs = segmentos.filter(g => g.seccion === s);
-    tarjetas.push(...tarjetasSeccion(s, visual, lim, segs, ocupados, caps[s].titulo));
+    tarjetas.push(...tarjetasSeccion(s, visual, lim, segs, ocupados, caps[s].titulo, permitidas));
   });
   tarjetas.sort((a, b) => a.inicio - b.inicio);
+  const centradas = tarjetas.filter(t => CENTRADAS.has(t.tipo));
 
   const callouts = [];
   escenas.forEach(e => {
@@ -211,18 +334,26 @@ function construirLineaTiempo({ titulo, secciones = [], capitulos = [], segmento
     // The scene's key phrase is often the quiz answer: never show it while a quiz is on screen
     const quiz = tarjetas.find(t => t.tipo === 'quiz' && t.inicio < fin && t.fin > inicio);
     if (quiz) fin = Math.min(fin, quiz.inicio - 0.3);
+    // Centered cards (quote, key phrase, question) take the whole frame
+    for (const c of centradas) {
+      if (c.inicio <= inicio && c.fin > inicio) inicio = c.fin + 0.3;
+      if (c.inicio > inicio && c.inicio < fin) fin = c.inicio - 0.3;
+    }
     if (fin - inicio < 2) return;
     // An example card already shows the same sentence in big type
     const repetida = tarjetas.some(t => t.tipo === 'ejemplo' && t.inicio < fin && t.fin > inicio && coincidencia(texto, t.texto) >= COINCIDENCIA_EJEMPLO);
     if (!repetida) callouts.push({ inicio: r2(inicio), fin: r2(fin), texto });
   });
 
+  const ocultarSubtitulos = tarjetas.filter(t => t.tipo === 'frase' || t.tipo === 'cita').map(t => ({ inicio: t.inicio, fin: t.fin }));
+  const nuevas = TARJETAS_NUEVAS.some(k => permitidas.has(k));
+
   return {
-    fps, ancho, alto,
+    fps, ancho, alto, tema,
     duracion: r2(dur),
     duracionFrames: Math.max(1, Math.ceil(dur * fps)),
     titulo: corto(titulo, 100),
-    etiquetas: ETIQUETAS,
+    etiquetas: nuevas ? { ...ETIQUETAS, ...ETIQUETAS_EXTRA } : ETIQUETAS,
     dialogo: segmentos.some(s => s.voz),
     intro,
     capitulos: caps,
@@ -233,7 +364,9 @@ function construirLineaTiempo({ titulo, secciones = [], capitulos = [], segmento
     frases: construirFrases(segmentos),
     callouts,
     tarjetas,
+    // Only present when a key phrase is on screen (kinetic text replaces the captions there)
+    ...(ocultarSubtitulos.length ? { ocultarSubtitulos } : {}),
   };
 }
 
-module.exports = { construirLineaTiempo, construirFrases, ubicar, coincidencia, momentoTabla, buscarSegmento, corto };
+module.exports = { construirLineaTiempo, construirFrases, ubicar, coincidencia, momentoTabla, buscarSegmento, localizarFrase, palabrasSeccion, corto };

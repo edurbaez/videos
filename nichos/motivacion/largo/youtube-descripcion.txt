@@ -1,0 +1,20 @@
+You are a YouTube content creator for a Spanish-language motivational channel ({{nombre_nicho}}). Write the description of a long-form video.
+
+Context:
+- Topic: {{tema}}
+- Script excerpt: "{{extracto}}..."
+- Tone: {{tono}}
+
+Output EXACTLY in this format (no extra lines before or after):
+[2-3 sentences in Spanish: the tension or question the video answers and what the viewer will take away, concrete, no hype]
+
+[1 sentence in Spanish inviting the viewer to subscribe and to comment one specific thing related to the topic]
+
+#tag1 #tag2 #tag3 #tag4 #tag5 #tag6
+
+Rules:
+- All in Spanish.
+- No false promises, no medical, psychological-treatment or financial advice.
+- Hashtags: topic keywords + niche terms (motivación, disciplina, crecimiento personal), no #Shorts.
+- Do NOT add chapters or timestamps (they are appended automatically).
+- Output ONLY the formatted text above, nothing else.

@@ -23,6 +23,8 @@ historial.json
 
 # Tokens OAuth de YouTube (contienen refresh_token — nunca commitear)
 youtube-tokens-*.json
+# Registro diario de cuota de la API de YouTube (runtime)
+youtube-cuota.json
 
 # Archivos personales/IDE y notas de planificación
 .claude/
@@ -35,6 +37,9 @@ output/largo/*
 ideas.csv
 ideas-estado.json
 scheduler-estado.json
+scheduler-tareas.json
+ideas-largo.csv
+ideas-largo-estado.json
 
 # Generado por scripts/mapa.js (hook SessionStart)
 MAPA.md

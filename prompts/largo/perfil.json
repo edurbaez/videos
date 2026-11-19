@@ -1,0 +1,32 @@
+{
+  "nombre": "Idiomas",
+  "descripcion": "Lecciones de idiomas para hispanohablantes (monólogo o diálogo profesor/alumno)",
+  "requiereIdioma": true,
+  "minutos": { "min": 3, "default": 10 },
+  "formatos": ["monologo", "dialogo"],
+  "defaults": { "formato": "monologo", "genero": "masculino", "tts": "google" },
+  "palabrasPorMinuto": 140,
+  "minutosPorSeccion": 2,
+  "secciones": { "min": 3 },
+  "tono": "warm, energetic teacher",
+  "tarjetas": ["puntosClave", "ejemplos", "tabla", "quiz"],
+  "musica": true,
+  "youtube": { "categoria": "27" },
+  "textos": {
+    "lineaPalabras": "\nThese words/phrases must be taught across the lesson (distribute them among sections): {{palabras}}\n",
+    "reglaInicio": "Opening: the very first 1-2 sentences are a concrete hook (a common mistake, a surprising contrast, a real-life situation or exactly what the viewer will be able to say after this video). Never start with a welcome or \"today we will learn\". After the hook, at most one short welcome sentence, then a roadmap in one or two sentences.",
+    "reglaContinuacion": "Do NOT greet or welcome again; continue the lesson seamlessly.",
+    "reglaFinal": "Close the lesson with a fast recap of the key rules, a final challenge with its answers, and a short friendly goodbye.",
+    "reglaIntermedia": "Do NOT say goodbye or conclude the lesson; end with a natural one-sentence transition to the next section.",
+    "etiquetaUsados": "Example sentences",
+    "tipoFormato": { "monologo": "single-narrator", "dialogo": "two-voice dialogue" },
+    "formatoArte": { "monologo": "single narrator", "dialogo": "two-voice dialogue" },
+    "personajes": {
+      "monologo": "optionally one recurring teacher/guide character; describe precisely if used.",
+      "dialogo": "two recurring characters that appear in most scenes: \"F\", a female teacher who explains, and \"M\", a male learner who asks and practices. Describe both precisely (age, hair, clothing, colors) so they look identical in every image."
+    },
+    "formatoNota": { "monologo": "single narrator", "dialogo": "F = female teacher, M = male learner" },
+    "promptRespaldo": "A scene illustrating this part of the lesson:",
+    "escenaRespaldo": "a calm, neutral classroom or study setting that fits the lesson mood"
+  }
+}

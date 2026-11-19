@@ -125,12 +125,13 @@ async function alinearSeccion(rutaWav, estimados, idioma, duracionSeccion) {
  * Perfil HD (Chirp 3 HD / gpt-4o-mini-tts) salvo LARGO_TTS_HD=false; tiempos alineados con Whisper salvo LARGO_ALINEAR=false.
  *
  * @param {object[]} secciones  - [{ titulo, texto }]
- * @param {object}   opciones   - { formato: 'monologo'|'dialogo', genero, tts, idioma, dirTrabajo }
+ * @param {object}   opciones   - { formato: 'monologo'|'dialogo', genero, tts, idioma, dirTrabajo, ttsInstrucciones? }
+ *   ttsInstrucciones: voice direction of the long-video profile (gpt-4o-mini-tts in HD; Chirp HD ignores it)
  * @param {function} [onProgreso] - (hechos, total) => void
  * @returns {{ duracionTotal: number, capitulos: [{ titulo, inicio }], segmentos: [{ seccion, voz, texto, inicio, fin, palabras }] }}
  */
 async function generarAudioLargo(secciones, rutaDestino, opciones, onProgreso) {
-  const { formato, genero, tts, idioma, dirTrabajo } = opciones;
+  const { formato, genero, tts, idioma, dirTrabajo, ttsInstrucciones } = opciones;
   fs.mkdirSync(dirTrabajo, { recursive: true });
   const hd = hdActivo();
   const maxBytes = hd ? MAX_BYTES_CHUNK_HD : MAX_BYTES_CHUNK;
@@ -162,6 +163,7 @@ async function generarAudioLargo(secciones, rutaDestino, opciones, onProgreso) {
   let hechos = 0;
   await ejecutarConLimite(todas.map(p => async () => {
     const opcionesTts = hd ? { perfil: 'hd', rol: p.voz === 'M' ? 'alumno' : 'profesor' } : {};
+    if (hd && tts === 'openai' && ttsInstrucciones) opcionesTts.instrucciones = ttsInstrucciones;
     await generarAudio(p.texto, p.ruta, p.genero, tts, idioma, undefined, opcionesTts);
     p.duracion = await obtenerDuracionAudio(p.ruta);
     hechos++;

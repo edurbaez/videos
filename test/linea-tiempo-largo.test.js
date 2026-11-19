@@ -167,3 +167,12 @@ test('construirLineaTiempo caps untrusted text lengths', () => {
   assert.ok(p.tarjetas[0].puntos[0].length <= 80);
   assert.ok(p.callouts[0].texto.length <= 60);
 });
+
+test('construirLineaTiempo: language profile and no profile give the pre-profile output', () => {
+  const sin = caso();
+  // Captured before `perfil` existed (the `tema` key is new)
+  const hash = require('crypto').createHash('sha256').update(JSON.stringify({ ...sin, tema: undefined })).digest('hex');
+  assert.equal(hash, '0c5be205af85d0fb467bbe092a3c6a56b4d8e4bfc7a4caf2a4e75964a0c4f5e7');
+  assert.equal(sin.tema, 'idiomas');
+  assert.ok(!('ocultarSubtitulos' in sin));
+});

@@ -16,7 +16,7 @@ const { generarStoryboard } = require('./storyboard');
 const { renderPrompt, leerPromptArchivo } = require('../utils/prompts');
 const { ejecutarConLimite, crearLimitadorTiempo, esperar } = require('../utils/concurrencia');
 const { MS_ENTRE_IMAGENES } = require('../utils/constantes');
-const { validarModelo, MODELO_IMAGEN_OPENAI_DEFAULT } = require('../middleware/seguridad');
+const { validarModelo, normalizarModeloImagen, MODELO_IMAGEN_OPENAI_DEFAULT, MODELO_IMAGEN_GOOGLE_DEFAULT } = require('../middleware/seguridad');
 
 // Galería en memoria: persiste mientras el servidor esté corriendo (FIFO acotada)
 const MAX_GALERIA = 200;
@@ -153,15 +153,21 @@ async function llamarOpenAIImagenEdits(promptVisual, refImagePath, modelo = MODE
   return Buffer.from(b64, 'base64');
 }
 
+/** Vertex host for a location: the 'global' endpoint has no region prefix. */
+const hostVertex = location => (location === 'global' ? 'aiplatform.googleapis.com' : `${location}-aiplatform.googleapis.com`);
+
 /**
- * Llama a Google Imagen via Vertex AI con service account.
- * Endpoint: https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{location}/publishers/google/models/{modelo}:predict
+ * Google image generation through Vertex AI (Gemini image model, generateContent).
+ * Imagen (:predict) was retired by Google; old model ids are normalized to the Gemini model.
+ * Location: GOOGLE_IMAGEN_LOCATION (default 'global', where Gemini image models are served).
  */
-async function llamarGoogleImagen(promptVisual, modelo = 'imagen-3.0-generate-002', aspectRatio = '9:16') {
+async function llamarGoogleImagen(promptVisual, modelo = MODELO_IMAGEN_GOOGLE_DEFAULT, aspectRatio = '9:16') {
+  modelo = normalizarModeloImagen(modelo || MODELO_IMAGEN_GOOGLE_DEFAULT);
   validarModelo(modelo, 'google');
   const project  = process.env.GOOGLE_PROJECT_ID;
-  const location = process.env.GOOGLE_LOCATION || 'us-central1';
-  const endpoint = `https://${location}-aiplatform.googleapis.com/v1/projects/${project}/locations/${location}/publishers/google/models/${modelo}:predict`;
+  const location = process.env.GOOGLE_IMAGEN_LOCATION || 'global';
+  if (!/^[a-z0-9-]+$/.test(location)) throw new Error(`GOOGLE_IMAGEN_LOCATION inválida: ${location}`);
+  const endpoint = `https://${hostVertex(location)}/v1/projects/${project}/locations/${location}/publishers/google/models/${modelo}:generateContent`;
 
   const token = await obtenerAccessToken();
 
@@ -170,12 +176,11 @@ async function llamarGoogleImagen(promptVisual, modelo = 'imagen-3.0-generate-00
     resp = await axios.post(
       endpoint,
       {
-        instances: [{ prompt: promptVisual }],
-        parameters: {
-          sampleCount: 1,
-          aspectRatio,
-          safetyFilterLevel: 'block_few',
-          personGeneration: 'allow_adult',
+        contents: [{ role: 'user', parts: [{ text: promptVisual }] }],
+        generationConfig: {
+          responseModalities: ['IMAGE'],
+          candidateCount: 1,
+          imageConfig: { aspectRatio },
         },
       },
       {
@@ -188,17 +193,19 @@ async function llamarGoogleImagen(promptVisual, modelo = 'imagen-3.0-generate-00
     );
   } catch (err) {
     const detalle = err.response?.data ? JSON.stringify(err.response.data) : err.message;
-    throw new Error(`Google Imagen Vertex (${modelo}) HTTP ${err.response?.status}: ${detalle}`);
+    throw new Error(`Google Vertex (${modelo}) HTTP ${err.response?.status}: ${detalle}`);
   }
 
-  const b64 = resp.data.predictions?.[0]?.bytesBase64Encoded;
-  if (!b64) {
-    const filtradas = resp.data.predictions?.length === 0 || resp.data.raiFilteredCount > 0;
-    const razon = filtradas ? 'filtro de seguridad activado' : 'sin imagen en la respuesta';
-    console.warn(`[Google Imagen] ${razon}. Respuesta: ${JSON.stringify(resp.data).slice(0, 200)}`);
-    throw new Error(`Google Imagen: ${razon}`);
+  const candidato = resp.data.candidates?.[0];
+  const parte = candidato?.content?.parts?.find(p => p.inlineData?.data);
+  if (!parte) {
+    const motivo = resp.data.promptFeedback?.blockReason || candidato?.finishReason || '';
+    const filtrada = /SAFETY|BLOCK|PROHIBITED|SPII|RECITATION/i.test(motivo);
+    const razon = filtrada ? `filtro de seguridad activado (${motivo})` : `sin imagen en la respuesta${motivo ? ` (${motivo})` : ''}`;
+    console.warn(`[Google ${modelo}] ${razon}. Respuesta: ${JSON.stringify(resp.data).slice(0, 200)}`);
+    throw new Error(`Google ${modelo}: ${razon}`);
   }
-  return Buffer.from(b64, 'base64');
+  return Buffer.from(parte.inlineData.data, 'base64');
 }
 
 /**

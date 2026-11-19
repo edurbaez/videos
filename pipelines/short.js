@@ -11,6 +11,7 @@ const { enviarATelegram } = require('../services/telegram');
 const yt = require('../services/youtube');
 const seg = require('../middleware/seguridad');
 const { cola } = require('../lib/cola');
+const { ajustarPublicacion } = require('../lib/opcionesYoutube');
 
 const ESPERA_GUION_MS = 10 * 60 * 1000;
 
@@ -194,10 +195,13 @@ async function ejecutar(p, emit) {
           tags:        meta.tags,
           canal:       youtube.canalYoutube,
           privacidad:  youtube.privacidadYoutube,
-          publicarEn:  youtube.publicarYoutubeEn,
+          publicarEn:  ajustarPublicacion(youtube.publicarYoutubeEn),
           categoria:   nichoConfig.youtube?.categoria,
+          idioma:      nichoConfig.idioma || null,
+          playlist:    youtube.playlistYoutube || nichoConfig.youtube?.playlist || null,
         });
         emit('youtube_listo', { url: youtubeResult.url, videoId: youtubeResult.videoId });
+        if (youtubeResult.avisos?.length) emit('youtube_avisos', { avisos: youtubeResult.avisos });
         console.log(`[${ts()}] YouTube: publicado → ${youtubeResult.url}`);
       } catch (errYT) {
         console.error(`[${ts()}] YouTube ERROR [${id}]:`, errYT.message);

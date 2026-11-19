@@ -122,7 +122,7 @@ async function generarAudioOpenAI(texto, rutaDestino, genero, vozEspecifica, idi
   const voz = vozEspecifica || voces[genero] || voces.masculino;
   const cuerpo = { model: hd ? MODELO_OPENAI_HD : 'tts-1', input: texto, voice: voz };
   if (hd) {
-    const base = INSTRUCCIONES_OPENAI_HD[opciones.rol] || INSTRUCCIONES_OPENAI_HD.profesor;
+    const base = opciones.instrucciones || INSTRUCCIONES_OPENAI_HD[opciones.rol] || INSTRUCCIONES_OPENAI_HD.profesor;
     cuerpo.instructions = LANG_NAMES[idioma] ? `${base} The text is in ${LANG_NAMES[idioma]}.` : base;
   }
   console.log(`[${ts()}] Audio: sintetizando con OpenAI TTS — modelo: ${cuerpo.model} voz: ${voz} (${texto.length} chars)...`);
@@ -163,7 +163,7 @@ async function generarAudioOpenAI(texto, rutaDestino, genero, vozEspecifica, idi
  * @param {string} [tts]        - 'google' | 'openai' (default: 'google')
  * @param {string} [idioma]
  * @param {string} [vozEspecifica]
- * @param {object} [opciones]   - { perfil: 'hd', rol: 'profesor'|'alumno' }; 'hd' solo en largo/curso (Chirp 3 HD / gpt-4o-mini-tts)
+ * @param {object} [opciones]   - { perfil: 'hd', rol: 'profesor'|'alumno', instrucciones? }; 'hd' solo en largo/curso (Chirp 3 HD / gpt-4o-mini-tts)
  * @returns {string} - Ruta del archivo de audio guardado
  */
 async function generarAudio(texto, rutaDestino, genero = 'masculino', tts = 'google', idioma = 'es', vozEspecifica, opciones = {}) {

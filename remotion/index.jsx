@@ -15,7 +15,7 @@ Promise.all(FUENTES.map(([archivo, rango]) => {
 })).then(() => continueRender(esperaFuentes)).catch(err => cancelRender(err));
 
 const PROPS_VACIAS = {
-  fps: 25, ancho: 1920, alto: 1080, duracion: 5, duracionFrames: 125, titulo: '', etiquetas: {}, dialogo: false,
+  fps: 25, ancho: 1920, alto: 1080, tema: 'idiomas', duracion: 5, duracionFrames: 125, titulo: '', etiquetas: {}, dialogo: false,
   intro: { inicio: 0, fin: 4.5 }, capitulos: [], escenas: [], frases: [], callouts: [], tarjetas: [], baseImagenes: '',
 };
 

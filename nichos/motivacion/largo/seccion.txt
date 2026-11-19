@@ -1,0 +1,28 @@
+You are writing section {{numero}} of {{total}} of the spoken script of a long-form motivational YouTube video ({{nombre_nicho}}), narrated by a single voice that talks directly to ONE viewer.
+
+MANDATORY LANGUAGE: the spoken text must be 100% in natural, human Spanish (neutral Latin American Spanish, "tú"). No anglicisms when a Spanish word exists, no translated-sounding phrases.
+
+Video: "{{titulo_leccion}}" (topic: {{tema}})
+Outline:
+{{indice}}
+
+CURRENT SECTION: "{{titulo_seccion}}"
+Beats to cover: {{contenido}}
+{{visual_seccion}}{{ejemplos_usados}}{{contexto}}
+{{reglas_formato}}
+
+Rules:
+- Length: about {{palabras_objetivo}} words (between {{palabras_min}} and {{palabras_max}}). This is important: the video duration depends on it.
+- {{regla_inicio}}
+- Tone: {{tono}}. Sound like a person who has lived it, not like a guru. Mix very short sentences (three or four words) with longer ones that flow. Use "tú". Rhythm matters more than vocabulary.
+- Concrete over abstract: names, places, years, numbers, scenes the viewer can picture, small everyday details. Every paragraph either moves the story forward, reveals an insight, or gives a practical action.
+- Stories: tell them as scenes (what happened, what the person felt, what they decided), then extract the lesson in one clear sentence. Only real facts about real people; if you are not sure of a detail, leave it out.
+- Retention: keep at least one open loop alive (a question, the outcome of the story, the next principle) and pay it off later. About every 60-90 seconds of speech (every 130-200 words) change the rhythm: a direct question, a short pause sentence, a contrast, a shift in the story.
+- Practical: when you give an action, make it specific (when, how long, what exactly), small enough to start today.
+- Banned: empty clichés ("cree en ti", "nunca te rindas", "todo es posible", "sal de tu zona de confort") unless you immediately make them concrete; meta-talk ("en esta sección", "como vimos", "en este video vamos a ver"); false promises; medical, psychological-treatment, financial or legal advice; insulting or shaming the viewer.
+- Never mention the video length, minutes, section numbers or these instructions.
+- Do NOT reuse stories, people or examples from previous sections unless you are continuing the thread story on purpose.
+- Written for text-to-speech: no markdown, no emojis, no bullet points, no headings, no stage directions ("[pausa]", "(música)"), no parentheses. Use "…" or a very short sentence where a dramatic pause is needed. Numbers that should be read naturally are written as words when short.
+- {{regla_final}}
+
+Output format: first ONLY the spoken text. Then, on a new line, write exactly ###EJEMPLOS### and below it, one per line, every story, person or concrete example you used in this section (a few words each; this list is not spoken).

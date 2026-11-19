@@ -365,6 +365,21 @@ function elegirMusica(semilla, dir = DIR_MUSICA) {
   return path.join(dir, pistas[hash % pistas.length]);
 }
 
+/**
+ * Background track of a long-video profile: assets/musica/<perfil.id>/ when it has tracks, else assets/musica/.
+ * Returns false when the profile disables music (`musica: false`) and null when there is no track.
+ */
+function elegirMusicaPerfil(perfil, semilla, dir = DIR_MUSICA) {
+  if (perfil?.musica === false) return false;
+  const id = String(perfil?.id || '');
+  // The id is validated by perfilesLargo; re-checked because it becomes a path segment
+  if (/^[a-zA-Z0-9_-]{1,64}$/.test(id)) {
+    const propia = elegirMusica(semilla, path.join(dir, id));
+    if (propia) return propia;
+  }
+  return elegirMusica(semilla, dir);
+}
+
 /** Como ejecutarFFmpeg pero sin volcar progreso (corren varios a la vez); devuelve el stderr. */
 function ejecutarFFmpegSilencioso(args) {
   return new Promise((resolve, reject) => {
@@ -460,6 +475,6 @@ async function generarVideoEscenas(rutaAudio, escenas, rutaDestino, { rutaAss = 
 
 module.exports = {
   generarVideo, generarVideoEscenas, obtenerDuracionAudio, ejecutarFFmpeg,
-  planificarEscenas, filtroSegmento, filtroAudio, loudnormLineal, elegirMusica, movimientoKenBurns, expresionesKenBurns,
+  planificarEscenas, filtroSegmento, filtroAudio, loudnormLineal, elegirMusica, elegirMusicaPerfil, movimientoKenBurns, expresionesKenBurns,
   renderizarAudioEscenas, unirVideoAudio,
 };

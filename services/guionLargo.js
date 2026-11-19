@@ -1,10 +1,11 @@
 const { chat: chatOpenAI } = require('./openai');
 const { LANG_NAMES } = require('../utils/constantes');
-const { renderPrompt, leerPromptArchivo } = require('../utils/prompts');
+const { renderPrompt } = require('../utils/prompts');
+const { cargarPerfilLargo, PALABRAS_POR_MINUTO_DEFECTO, MINUTOS_POR_SECCION_DEFECTO } = require('./perfilesLargo');
 
-// Neural2 / tts-1 hablan ~140 palabras por minuto en ritmo explicativo
-const PALABRAS_POR_MINUTO = 140;
-const MINUTOS_POR_SECCION = 2;
+// Neural2 / tts-1 hablan ~140 palabras por minuto en ritmo explicativo (los perfiles pueden cambiarlo)
+const PALABRAS_POR_MINUTO = PALABRAS_POR_MINUTO_DEFECTO;
+const TARJETAS_IDIOMAS = ['puntosClave', 'ejemplos', 'tabla', 'quiz'];
 
 const MODELO_GUION_DEFAULT = 'gpt-6.1-sol';
 const MODELO_AUX_DEFAULT = 'gpt-4o';
@@ -36,16 +37,25 @@ function limpiarEtiquetas(texto) {
   return texto.replace(/^\s*[FM]\s*:\s*/gm, '');
 }
 
-function planificar(minutos) {
-  const numSecciones = Math.max(3, Math.round(minutos / MINUTOS_POR_SECCION));
-  const palabrasTotales = Math.round(minutos * PALABRAS_POR_MINUTO);
+/**
+ * Sections and word budget for `minutos` of speech.
+ * @param {object} [perfil] - { palabrasPorMinuto, minutosPorSeccion, secciones: { min, max } } (default: idiomas)
+ */
+function planificar(minutos, perfil = {}) {
+  const ppm = perfil.palabrasPorMinuto || PALABRAS_POR_MINUTO;
+  const mps = perfil.minutosPorSeccion || MINUTOS_POR_SECCION_DEFECTO;
+  const min = perfil.secciones?.min ?? 3;
+  const max = perfil.secciones?.max ?? Infinity;
+  const numSecciones = Math.min(max, Math.max(min, Math.round(minutos / mps)));
+  const palabrasTotales = Math.round(minutos * ppm);
   return { numSecciones, palabrasPorSeccion: Math.round(palabrasTotales / numSecciones), palabrasTotales };
 }
 
-const promptLargo = (archivo, vars) => renderPrompt(leerPromptArchivo('largo', archivo), vars).replace(/\s+$/, '');
+const perfilDe = perfil => perfil || cargarPerfilLargo();
+const promptLargo = (plantilla, vars) => renderPrompt(plantilla, vars).replace(/\s+$/, '');
 
-function reglasFormato(formato) {
-  return promptLargo(formato === 'dialogo' ? 'formato-dialogo.txt' : 'formato-monologo.txt', {});
+function reglasFormato(formato, perfil) {
+  return promptLargo(formato === 'dialogo' ? perfil.prompts.formatoDialogo : perfil.prompts.formatoMonologo, {});
 }
 
 /** Trimmed single-line string capped at `max` chars; anything else → ''. */
@@ -87,26 +97,104 @@ function sanitizarQuiz(q) {
   return { pregunta, opciones, correcta };
 }
 
+const contarPalabrasTexto = t => t.split(/\s+/).filter(Boolean).length;
+
+/** Single string of at most maxPalabras words (longer → '' since it must be spoken literally). */
+function frase(valor, maxPalabras, maxLen) {
+  const t = texto(valor, maxLen);
+  return t && !t.endsWith('…') && contarPalabrasTexto(t) <= maxPalabras ? t : '';
+}
+
+function sanitizarCita(c) {
+  if (!esObjeto(c)) return null;
+  const textoCita = texto(c.texto, 220);
+  const autor = texto(c.autor, 60);
+  return textoCita && autor ? { texto: textoCita, autor } : null;
+}
+
+function sanitizarPrincipio(p) {
+  if (!esObjeto(p)) return null;
+  const numero = typeof p.numero === 'number' ? p.numero : NaN;
+  const titulo = texto(p.titulo, 60).split(/\s+/).filter(Boolean).slice(0, 6).join(' ');
+  return Number.isInteger(numero) && numero >= 1 && numero <= 20 && titulo ? { numero, titulo } : null;
+}
+
+// Every card a profile can enable: sanitizer + its "empty" value (also used to build the {{tarjetas}} schema)
+const TARJETAS = {
+  puntosClave: {
+    sanitizar: v => listaTextos(v, 4, 80),
+    esquema: '["<up to 4 very short key points, max 8 words each>"]',
+  },
+  ejemplos: {
+    sanitizar: v => (Array.isArray(v) ? v : [])
+      .map(e => (esObjeto(e)
+        ? { texto: texto(e.texto, 140), traduccion: texto(e.traduccion, 140) || null }
+        : { texto: texto(e, 140), traduccion: null }))
+      .filter(e => e.texto)
+      .slice(0, 4),
+    esquema: '[{"texto": "<example sentence>", "traduccion": "<Spanish>"}]',
+  },
+  tabla: {
+    sanitizar: sanitizarTabla,
+    esquema: 'null | {"titulo": "...", "columnas": ["..."], "filas": [["..."]]}',
+  },
+  quiz: {
+    sanitizar: sanitizarQuiz,
+    esquema: 'null | {"pregunta": "...", "opciones": ["..."], "correcta": 0}',
+  },
+  frasesClave: {
+    sanitizar: v => (Array.isArray(v) ? v : []).map(f => frase(f, 12, 120)).filter(Boolean).slice(0, 3),
+    esquema: '["<up to 3 short punchy phrases (max 12 words each) that the narrator will say WORD FOR WORD in this section>"]',
+  },
+  cita: {
+    sanitizar: sanitizarCita,
+    esquema: 'null | {"texto": "<a real, verifiable quote, said word for word in this section>", "autor": "<its real author>"}',
+  },
+  principio: {
+    sanitizar: sanitizarPrincipio,
+    esquema: 'null | {"numero": <1..N, order of the principle>, "titulo": "<max 6 words>"}',
+  },
+  pregunta: {
+    sanitizar: v => frase(v, 15, 140) || null,
+    esquema: 'null | "<one reflective question to the viewer, max 15 words, asked word for word in this section>"',
+  },
+};
+
+const vacia = v => v === null || (Array.isArray(v) && !v.length);
+
+/** JSON-like description of the allowed cards, injected as {{tarjetas}} in the outline prompt. */
+function describirTarjetas(tarjetas = TARJETAS_IDIOMAS) {
+  return '{\n' + tarjetas.filter(t => TARJETAS[t]).map(t => `  "${t}": ${TARJETAS[t].esquema}`).join(',\n') + '\n}';
+}
+
 /**
- * On-screen data for a section (animated cards). Untrusted model output: every field is
- * type-checked and size-capped; returns null when nothing usable remains.
+ * On-screen data for a section (animated cards). Untrusted model output: only the profile's cards are kept,
+ * every field is type-checked and size-capped; returns null when nothing usable remains.
+ * @param {string[]} [tarjetas] - allowed card keys (default: the language profile's)
  */
-function sanitizarVisual(v) {
+function sanitizarVisual(v, tarjetas = TARJETAS_IDIOMAS) {
   if (!esObjeto(v)) return null;
-  const ejemplos = (Array.isArray(v.ejemplos) ? v.ejemplos : [])
-    .map(e => (esObjeto(e)
-      ? { texto: texto(e.texto, 140), traduccion: texto(e.traduccion, 140) || null }
-      : { texto: texto(e, 140), traduccion: null }))
-    .filter(e => e.texto)
-    .slice(0, 4);
-  const visual = {
-    puntosClave: listaTextos(v.puntosClave, 4, 80),
-    ejemplos,
-    tabla: sanitizarTabla(v.tabla),
-    quiz: sanitizarQuiz(v.quiz),
-  };
-  const vacio = !visual.puntosClave.length && !visual.ejemplos.length && !visual.tabla && !visual.quiz;
-  return vacio ? null : visual;
+  const visual = {};
+  for (const t of tarjetas) if (TARJETAS[t]) visual[t] = TARJETAS[t].sanitizar(v[t]);
+  return Object.values(visual).every(vacia) ? null : visual;
+}
+
+const normalizarHabla = t => String(t || '').normalize('NFC').toLowerCase()
+  .replace(/[\p{P}\p{S}]/gu, ' ').replace(/\s+/g, ' ').trim();
+
+/**
+ * Drops the cards that must be spoken literally (frasesClave, cita, pregunta) but are not in the section text,
+ * so the on-screen cards can always be synced to the audio. Returns a new object (or null when empty).
+ */
+function ajustarVisualAlTexto(visual, textoSeccion) {
+  if (!visual) return null;
+  const habla = ` ${normalizarHabla(textoSeccion)} `;
+  const dicho = t => { const n = normalizarHabla(t); return !!n && habla.includes(` ${n} `); };
+  const r = { ...visual };
+  if (Array.isArray(r.frasesClave)) r.frasesClave = r.frasesClave.filter(dicho);
+  if (r.cita && !dicho(r.cita.texto)) r.cita = null;
+  if (r.pregunta && !dicho(r.pregunta)) r.pregunta = null;
+  return Object.values(r).every(vacia) ? null : r;
 }
 
 /** Splits the model output into the spoken text and the trailing list of example sentences. */
@@ -123,7 +211,8 @@ function lineaLista(items) {
   return items.length ? items.map(e => `"${e}"`).join(' | ') : '(none)';
 }
 
-function describirTablaQuiz(visual) {
+/** Extra per-section instructions for the cards shown on screen (tabla/quiz and the motivational cards). */
+function describirVisual(visual) {
   let out = '';
   if (visual?.tabla) {
     out += `A table is shown on screen ("${visual.tabla.titulo}": ${visual.tabla.columnas.join(' / ')}); explain its content (do not describe its columns or layout).\n`;
@@ -132,17 +221,38 @@ function describirTablaQuiz(visual) {
     const { pregunta, opciones, correcta } = visual.quiz;
     out += `Include this quiz as a pattern interrupt (ask it, give a moment to think, then the answer): ${pregunta} Options: ${opciones.join(' / ')}. Correct: ${opciones[correcta]}.\n`;
   }
+  if (visual?.principio) {
+    out += `This section develops principle number ${visual.principio.numero}: "${visual.principio.titulo}". Name it clearly when you introduce it.\n`;
+  }
+  if (visual?.frasesClave?.length) {
+    out += `Key phrases shown on screen during this section (say each of them WORD FOR WORD, woven naturally into the speech): ${lineaLista(visual.frasesClave)}\n`;
+  }
+  if (visual?.cita) {
+    out += `Quote shown on screen (say it WORD FOR WORD and attribute it to ${visual.cita.autor}): "${visual.cita.texto}"\n`;
+  }
+  if (visual?.pregunta) {
+    out += `Reflective question shown on screen (ask it WORD FOR WORD, then give the viewer a short moment to think): "${visual.pregunta}"\n`;
+  }
   return out;
 }
 
-async function generarEsquema({ tema, idioma, nivel, minutos, formato, palabras }) {
-  const { numSecciones } = planificar(minutos);
-  const prompt = promptLargo('esquema.txt', {
+const formatoDe = formato => (formato === 'dialogo' ? 'dialogo' : 'monologo');
+
+/** Placeholders every long-video prompt can use, on top of its own. */
+function varsPerfil(perfil) {
+  return { tono: perfil.tono, nombre_nicho: perfil.nombreNicho, tarjetas: describirTarjetas(perfil.tarjetas) };
+}
+
+async function generarEsquema({ tema, idioma, nivel, minutos, formato, palabras, perfil }) {
+  const { numSecciones } = planificar(minutos, perfil);
+  const prompt = promptLargo(perfil.prompts.esquema, {
+    ...varsPerfil(perfil),
     tema, nivel, minutos,
     idioma_nombre: LANG_NAMES[idioma],
-    tipo_formato: formato === 'dialogo' ? 'two-voice dialogue' : 'single-narrator',
-    palabras_linea: palabras ? `\nThese words/phrases must be taught across the lesson (distribute them among sections): ${palabras}\n` : '',
+    tipo_formato: perfil.textos.tipoFormato[formatoDe(formato)],
+    palabras_linea: palabras ? renderPrompt(perfil.textos.lineaPalabras, { palabras }) : '',
     num_secciones: numSecciones,
+    num_intermedias: Math.max(0, numSecciones - 2),
     minutos_por_seccion: Math.round(minutos / numSecciones * 10) / 10,
   });
 
@@ -155,18 +265,22 @@ async function generarEsquema({ tema, idioma, nivel, minutos, formato, palabras 
   esquema.secciones = esquema.secciones.map((s, i) => ({
     titulo: texto(s?.titulo, 100) || String(i + 1),
     contenido: texto(Array.isArray(s?.contenido) ? s.contenido.join('; ') : s?.contenido, 1500),
-    visual: sanitizarVisual(s?.visual),
+    visual: sanitizarVisual(s?.visual, perfil.tarjetas),
   }));
   return esquema;
 }
 
-async function generarSeccion({ tema, idioma, nivel, formato, esquema, indice, palabrasObjetivo, textoAnterior, ejemplosUsados = [] }) {
+const TARJETAS_LITERALES = ['frasesClave', 'cita', 'pregunta'];
+
+async function generarSeccion({ tema, idioma, nivel, formato, esquema, indice, palabrasObjetivo, textoAnterior, ejemplosUsados = [], perfil }) {
   const total = esquema.secciones.length;
   const seccion = esquema.secciones[indice];
   const esPrimera = indice === 0;
   const esUltima = indice === total - 1;
 
-  const prompt = promptLargo('seccion.txt', {
+  const visualSeccion = describirVisual(seccion.visual);
+  const prompt = promptLargo(perfil.prompts.seccion, {
+    ...varsPerfil(perfil),
     tema, nivel, total,
     numero: indice + 1,
     idioma_nombre: LANG_NAMES[idioma],
@@ -176,22 +290,21 @@ async function generarSeccion({ tema, idioma, nivel, formato, esquema, indice, p
     contenido: seccion.contenido,
     puntos_clave: lineaLista(seccion.visual?.puntosClave || []),
     ejemplos_obligatorios: lineaLista((seccion.visual?.ejemplos || []).map(e => e.texto)),
-    tabla_quiz: describirTablaQuiz(seccion.visual),
+    tabla_quiz: visualSeccion,
+    visual_seccion: visualSeccion,
     ejemplos_usados: ejemplosUsados.length
-      ? `Example sentences already used in previous sections (do NOT reuse them${esUltima ? ', except briefly in the final recap' : ''}): ${lineaLista(ejemplosUsados.slice(-MAX_EJEMPLOS_USADOS))}\n`
+      ? `${perfil.textos.etiquetaUsados} already used in previous sections (do NOT reuse them${esUltima ? ', except briefly in the final recap' : ''}): ${lineaLista(ejemplosUsados.slice(-MAX_EJEMPLOS_USADOS))}\n`
       : '',
     // Only the tail of the previous section: enough to link without bloating the prompt
     contexto: textoAnterior
       ? `\nThe previous section ended like this (continue naturally from here, do NOT repeat it):\n"""${textoAnterior.slice(-900)}"""\n`
       : '',
-    reglas_formato: reglasFormato(formato),
+    reglas_formato: reglasFormato(formato, perfil),
     palabras_objetivo: palabrasObjetivo,
     palabras_min: Math.round(palabrasObjetivo * 0.9),
     palabras_max: Math.round(palabrasObjetivo * 1.1),
-    regla_inicio: esPrimera
-      ? 'Opening: the very first 1-2 sentences are a concrete hook (a common mistake, a surprising contrast, a real-life situation or exactly what the viewer will be able to say after this video). Never start with a welcome or "today we will learn". After the hook, at most one short welcome sentence, then a roadmap in one or two sentences.'
-      : 'Do NOT greet or welcome again; continue the lesson seamlessly.',
-    regla_final: esUltima ? 'Close the lesson with a fast recap of the key rules, a final challenge with its answers, and a short friendly goodbye.' : 'Do NOT say goodbye or conclude the lesson; end with a natural one-sentence transition to the next section.',
+    regla_inicio: esPrimera ? perfil.textos.reglaInicio : perfil.textos.reglaContinuacion,
+    regla_final: esUltima ? perfil.textos.reglaFinal : perfil.textos.reglaIntermedia,
   });
 
   const maxTokens = Math.max(2500, palabrasObjetivo * 3 + 600);
@@ -199,13 +312,16 @@ async function generarSeccion({ tema, idioma, nivel, formato, esquema, indice, p
   let palabras = contarPalabras(salida.texto);
 
   if (palabras < palabrasObjetivo * 0.75) {
-    const reintento = prompt + promptLargo('seccion-reintento.txt', { palabras, palabras_objetivo: palabrasObjetivo });
+    const reintento = prompt + promptLargo(perfil.prompts.seccionReintento, { ...varsPerfil(perfil), palabras, palabras_objetivo: palabrasObjetivo });
     salida = separarEjemplos(await chatGuion(reintento, { maxTokens, reasoningEffort: 'low' }));
     palabras = contarPalabras(salida.texto);
   }
 
   const textoFinal = formato === 'dialogo' ? normalizarDialogo(salida.texto) : salida.texto;
-  return { titulo: seccion.titulo, texto: textoFinal, palabras, visual: seccion.visual, ejemplos: salida.ejemplos };
+  const visual = perfil.tarjetas.some(t => TARJETAS_LITERALES.includes(t))
+    ? ajustarVisualAlTexto(seccion.visual, textoFinal)
+    : seccion.visual;
+  return { titulo: seccion.titulo, texto: textoFinal, palabras, visual, ejemplos: salida.ejemplos };
 }
 
 /** Garantiza que cada línea empiece por "F:" o "M:"; líneas sueltas se unen al turno anterior. */
@@ -234,12 +350,16 @@ function parsearDialogo(texto) {
 /**
  * Genera el guion completo por secciones, secuencialmente para mantener coherencia.
  * Modelo: OPENAI_MODELO_GUION (esquema + secciones).
+ * @param {object} opciones - { tema, idioma, nivel, minutos, formato, palabras, perfil? } (perfil: cargarPerfilLargo(), default idiomas)
  * @returns {{ titulo, secciones: [{titulo, texto, palabras, visual, ejemplos}], palabrasTotales, palabrasObjetivo }}
- *   visual: null | { puntosClave: string[], ejemplos: [{texto, traduccion}], tabla: null|{titulo, columnas, filas}, quiz: null|{pregunta, opciones, correcta} }
+ *   visual: null | object with only the profile's `tarjetas` keys, e.g. idiomas: { puntosClave: string[],
+ *   ejemplos: [{texto, traduccion}], tabla: null|{titulo, columnas, filas}, quiz: null|{pregunta, opciones, correcta} };
+ *   motivación: { frasesClave: string[], cita: null|{texto, autor}, principio: null|{numero, titulo}, pregunta: null|string }
  */
 async function generarGuionLargo(opciones, onSeccion) {
+  opciones = { ...opciones, perfil: perfilDe(opciones.perfil) };
   const { minutos } = opciones;
-  const plan = planificar(minutos);
+  const plan = planificar(minutos, opciones.perfil);
   const esquema = await generarEsquema(opciones);
   if (onSeccion) await onSeccion({ tipo: 'esquema', esquema });
 
@@ -271,5 +391,5 @@ async function generarGuionLargo(opciones, onSeccion) {
 
 module.exports = {
   generarGuionLargo, parsearDialogo, limpiarEtiquetas, planificar, chat, PALABRAS_POR_MINUTO,
-  sanitizarVisual, separarEjemplos,
+  sanitizarVisual, separarEjemplos, describirTarjetas, ajustarVisualAlTexto, TARJETAS_IDIOMAS,
 };

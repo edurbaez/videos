@@ -101,7 +101,7 @@ const Quiz = ({ tarjeta, t }) => {
 const CUERPOS = { ejemplo: Ejemplo, tabla: Tabla, puntos: Puntos, quiz: Quiz };
 
 /** Side panel on the right; captions keep the bottom band, callouts the top-left corner. */
-export const Tarjeta = ({ tarjeta, etiquetas, t, fps }) => {
+export const Tarjeta = ({ tarjeta, etiquetas, t, fps, C: tema = C }) => {
   const Cuerpo = CUERPOS[tarjeta.tipo];
   if (!Cuerpo) return null;
   const { entrada, opacidad } = envolvente(t, tarjeta.inicio, tarjeta.fin, fps);
@@ -110,7 +110,7 @@ export const Tarjeta = ({ tarjeta, etiquetas, t, fps }) => {
     <div style={{
       position: 'absolute', right: MARGEN, top: 64, width: ANCHO, maxHeight: 780, overflow: 'hidden',
       opacity: opacidad, transform: `translateX(${(1 - entrada) * 80}px)`,
-      background: C.panel, borderRadius: 24, border: `1px solid ${C.borde}`, borderTop: `8px solid ${color}`,
+      background: tema.panel, borderRadius: 24, border: `1px solid ${C.borde}`, borderTop: `8px solid ${color}`,
       padding: '26px 36px 34px', fontFamily: FUENTE, boxShadow: '0 18px 50px rgba(0,0,0,0.35)',
     }}>
       <div style={{ fontSize: 24, fontWeight: 800, letterSpacing: 4, textTransform: 'uppercase', color, marginBottom: 18 }}>{etiquetas[tarjeta.tipo] || ''}</div>

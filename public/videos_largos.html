@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Videos largos de idiomas</title>
+  <title>Videos largos</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -129,6 +129,12 @@
     .yt-ok   { color: var(--success); font-size: 0.8rem; }
     .yt-warn { color: var(--warn); font-size: 0.8rem; }
     .yt-warn a { color: var(--accent2); }
+    .pendiente { font-size: 0.8rem; color: var(--warn); margin-bottom: 8px; }
+    .btn-reanudar {
+      font-size: 0.8rem; padding: 5px 12px; border-radius: 6px; cursor: pointer; color: #fff;
+      border: none; background: linear-gradient(135deg, var(--accent), #7c3aed);
+    }
+    .btn-reanudar:disabled { opacity: .45; cursor: not-allowed; }
   </style>
   <script src="/js/api.js"></script>
 </head>
@@ -141,19 +147,25 @@
     <a href="/estadisticas.html">Estadísticas</a>
   </nav>
 
-  <h1>Videos largos de idiomas</h1>
-  <p class="subtitle">Lección horizontal (1920×1080) generada por secciones, con una o dos voces.</p>
+  <h1 id="titulo">Videos largos</h1>
+  <p class="subtitle" id="subtitulo">Video horizontal (1920×1080) generado por secciones, con una o dos voces.</p>
 
   <div class="card">
     <div class="card-title">Contenido</div>
 
     <div class="field">
-      <label for="tema">Tema de la lección</label>
+      <label for="nicho">Tipo / Nicho</label>
+      <select id="nicho" onchange="cambiarPerfil()"><option value="idiomas">Idiomas</option></select>
+      <div class="hint" id="nicho-hint"></div>
+    </div>
+
+    <div class="field">
+      <label for="tema" id="tema-label">Tema de la lección</label>
       <textarea id="tema" rows="2" maxlength="500" placeholder="Ej: El pretérito perfecto en alemán con verbos irregulares"></textarea>
     </div>
 
     <div class="grid3">
-      <div class="field">
+      <div class="field" id="field-idioma">
         <label for="idioma">Idioma</label>
         <select id="idioma">
           <option value="de">Alemán</option>
@@ -163,7 +175,7 @@
           <option value="pt">Portugués</option>
         </select>
       </div>
-      <div class="field">
+      <div class="field" id="field-nivel">
         <label for="nivel">Nivel</label>
         <select id="nivel">
           <option>A1</option><option>A2</option><option selected>B1</option>
@@ -190,7 +202,7 @@
     </div>
 
     <div class="field">
-      <label for="palabras">Vocabulario obligatorio (opcional)</label>
+      <label for="palabras" id="palabras-label">Vocabulario obligatorio (opcional)</label>
       <input type="text" id="palabras" maxlength="300" placeholder="Palabras o expresiones separadas por comas" />
     </div>
   </div>
@@ -232,7 +244,7 @@
         <label for="api-imagen">API de imagen</label>
         <select id="api-imagen" onchange="actualizarUI()">
           <option value="openai">OpenAI</option>
-          <option value="google">Google Imagen 3</option>
+          <option value="google">Google Gemini Image</option>
         </select>
       </div>
       <div class="field" id="field-modelo">
@@ -295,6 +307,11 @@
   const PPM = 140;
   const estado = { formato: 'monologo', genero: 'masculino', tts: 'google' };
   let ytCanales = [];
+  let limites = null; // GET /largo/config
+  let perfiles = [];
+  let perfil = null;
+  const CLAVE_PERFIL = 'videosLargos.perfil';
+  const NICHO_IDIOMAS = 'idiomas';
 
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -318,9 +335,9 @@
     $('minutos-hint').textContent = `≈ ${(min * PPM).toLocaleString()} palabras en ${secciones} secciones de ~2 min`;
 
     $('field-genero').classList.toggle('hidden', estado.formato === 'dialogo');
-    $('formato-hint').textContent = estado.formato === 'dialogo'
-      ? 'F = profesora que explica · M = alumno que pregunta y practica'
-      : '';
+    $('formato-hint').textContent = estado.formato !== 'dialogo' ? ''
+      : perfil?.requiereIdioma ? 'F = profesora que explica · M = alumno que pregunta y practica'
+      : 'Conversación entre una voz femenina y una masculina';
 
     const esVideo = $('modo').value === 'video';
     $('card-video').classList.toggle('hidden', !esVideo);
@@ -347,7 +364,102 @@
         $('seg-imagen').max = cfg.maxSegundosImagen;
         $('seg-imagen').value = cfg.segundosPorImagen;
       }
+      limites = cfg;
     } catch {}
+    actualizarUI();
+  }
+
+  const leerGuardado = () => { try { return localStorage.getItem(CLAVE_PERFIL); } catch { return null; } };
+  const guardarPerfil = id => { try { localStorage.setItem(CLAVE_PERFIL, id); } catch {} };
+  const entero = v => (Number.isInteger(v) ? v : null);
+
+  // Fallback when GET /largo/perfiles is missing or fails: today's language-lesson behaviour
+  function perfilIdiomas() {
+    return {
+      id: NICHO_IDIOMAS, nombre: 'Idiomas', descripcion: '', requiereIdioma: true,
+      minutos: { min: +$('minutos').min, max: +$('minutos').max, default: 10 },
+      formatos: ['monologo', 'dialogo'],
+      defaults: { formato: 'monologo', genero: 'masculino', segundosPorImagen: limites?.segundosPorImagen, tts: 'google' },
+    };
+  }
+
+  function normalizarPerfil(p) {
+    if (!p || typeof p.id !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(p.id)) return null;
+    const formatos = (Array.isArray(p.formatos) ? p.formatos : []).filter(f => f === 'monologo' || f === 'dialogo');
+    const m = p.minutos || {};
+    return {
+      id: p.id,
+      nombre: typeof p.nombre === 'string' && p.nombre ? p.nombre : p.id,
+      descripcion: typeof p.descripcion === 'string' ? p.descripcion : '',
+      requiereIdioma: p.requiereIdioma === true,
+      idioma: typeof p.idioma === 'string' ? p.idioma : '',
+      minutos: { min: entero(m.min), max: entero(m.max), default: entero(m.default) },
+      formatos: formatos.length ? formatos : ['monologo'],
+      defaults: p.defaults && typeof p.defaults === 'object' ? p.defaults : {},
+    };
+  }
+
+  async function cargarPerfiles() {
+    try {
+      const resp = await fetch('/largo/perfiles');
+      if (!resp.ok) throw new Error();
+      const lista = await resp.json();
+      perfiles = (Array.isArray(lista) ? lista : []).map(normalizarPerfil).filter(Boolean);
+    } catch {
+      perfiles = [];
+    }
+    if (!perfiles.some(p => p.id === NICHO_IDIOMAS)) perfiles.unshift(perfilIdiomas());
+    $('nicho').innerHTML = perfiles.map(p => `<option value="${esc(p.id)}">${esc(p.nombre)}</option>`).join('');
+    const guardado = leerGuardado();
+    $('nicho').value = perfiles.some(p => p.id === guardado) ? guardado : NICHO_IDIOMAS;
+    aplicarPerfil();
+  }
+
+  function marcarSeg(clave, valor) {
+    const botones = [...$('seg-' + clave).querySelectorAll('button')];
+    const btn = botones.find(b => b.dataset.v === valor && !b.classList.contains('hidden'));
+    if (!btn) return;
+    botones.forEach(b => b.classList.toggle('sel', b === btn));
+    estado[clave] = valor;
+  }
+
+  function cambiarPerfil() {
+    guardarPerfil($('nicho').value);
+    aplicarPerfil();
+  }
+
+  function aplicarPerfil() {
+    perfil = perfiles.find(p => p.id === $('nicho').value) || perfiles[0];
+    const idiomas = perfil.requiereIdioma;
+
+    $('field-idioma').classList.toggle('hidden', !idiomas);
+    $('field-nivel').classList.toggle('hidden', !idiomas);
+    $('nicho-hint').textContent = perfil.descripcion || '';
+    $('tema-label').textContent = idiomas ? 'Tema de la lección' : 'Tema del video';
+    $('tema').placeholder = idiomas
+      ? 'Ej: El pretérito perfecto en alemán con verbos irregulares'
+      : 'Ej: Cómo mantener la disciplina cuando la motivación desaparece';
+    $('palabras-label').textContent = idiomas ? 'Vocabulario obligatorio (opcional)' : 'Palabras o ideas clave (opcional)';
+    $('palabras').placeholder = idiomas ? 'Palabras o expresiones separadas por comas' : 'Ideas o frases que deben aparecer, separadas por comas';
+    $('titulo').textContent = idiomas ? 'Videos largos de idiomas' : `Videos largos: ${perfil.nombre}`;
+    $('subtitulo').textContent = idiomas
+      ? 'Lección horizontal (1920×1080) generada por secciones, con una o dos voces.'
+      : 'Video horizontal (1920×1080) generado por secciones, con una o dos voces.';
+
+    const { min, max, default: def } = perfil.minutos;
+    if (min != null) $('minutos').min = min;
+    if (max != null) $('minutos').max = max;
+    if (def != null) $('minutos').value = def;
+
+    $('seg-formato').querySelectorAll('button').forEach(b => b.classList.toggle('hidden', !perfil.formatos.includes(b.dataset.v)));
+    const d = perfil.defaults;
+    marcarSeg('formato', perfil.formatos.includes(d.formato) ? d.formato : perfil.formatos[0]);
+    if (d.genero === 'femenino' || d.genero === 'masculino') marcarSeg('genero', d.genero);
+    if (d.tts === 'google' || d.tts === 'openai') marcarSeg('tts', d.tts);
+    if (Number.isFinite(d.segundosPorImagen)) {
+      const r = $('seg-imagen');
+      r.value = Math.min(+r.max, Math.max(+r.min, d.segundosPorImagen));
+    }
     actualizarUI();
   }
 
@@ -395,9 +507,9 @@
     const modo = $('modo').value;
     const subirYoutube = modo === 'video' && $('yt-activo').checked;
     const body = {
+      nicho: perfil?.id || NICHO_IDIOMAS,
       tema,
-      idioma: $('idioma').value,
-      nivel: $('nivel').value,
+      ...(perfil?.requiereIdioma !== false ? { idioma: $('idioma').value, nivel: $('nivel').value } : {}),
       minutos: +$('minutos').value,
       modo,
       palabras: $('palabras').value.trim(),
@@ -438,11 +550,14 @@
       return;
     }
     log(`Iniciado: ${datos.minutos} min en ${datos.secciones} secciones`, 'hi');
+    conectarProgreso(datos.id, modo);
+  }
 
+  function conectarProgreso(id, modo) {
     // Peso aproximado de cada fase en la barra
     const peso = modo === 'guion' ? { guion: 100, audio: 0, imagenes: 0 } : modo === 'audio' ? { guion: 55, audio: 45, imagenes: 0 } : { guion: 35, audio: 25, imagenes: 30 };
 
-    const sse = new EventSource(`/largo/progreso/${datos.id}`);
+    const sse = new EventSource(`/largo/progreso/${encodeURIComponent(id)}`);
     const fin = () => { sse.close(); $('btn-gen').disabled = false; cargarLista(); };
     const on = (ev, fn) => sse.addEventListener(ev, e => fn(JSON.parse(e.data)));
 
@@ -468,6 +583,53 @@
     on('pipeline_error', d => { log(`Error: ${d.mensaje}`, 'err'); fin(); });
   }
 
+  const NOMBRES_ETAPA = {
+    guion: 'guion', audio: 'audio', escenas: 'dirección de arte', imagenes: 'imágenes',
+    video: 'render del video', youtube: 'subida a YouTube', finalizado: 'cierre',
+  };
+
+  async function reanudar(id, modo, boton) {
+    if ($('btn-gen').disabled) { alert('Ya hay una generación en curso en esta página.'); return; }
+    boton.disabled = true;
+    $('btn-gen').disabled = true;
+    $('card-progreso').classList.remove('hidden');
+    $('log').innerHTML = '';
+    setBar(2);
+
+    let resp, datos;
+    try {
+      resp = await fetch(`/largo/reanudar/${encodeURIComponent(id)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      datos = await resp.json().catch(() => ({}));
+    } catch (e) {
+      log('Error de red: ' + e.message, 'err');
+      $('btn-gen').disabled = false;
+      boton.disabled = false;
+      return;
+    }
+    if (!resp.ok) {
+      log(datos.error || 'Error', 'err');
+      $('btn-gen').disabled = false;
+      cargarLista();
+      return;
+    }
+    log(`Reanudando desde: ${NOMBRES_ETAPA[datos.etapaPendiente] || datos.etapaPendiente}`, 'hi');
+    conectarProgreso(datos.id, modo);
+  }
+
+  $('lista').addEventListener('click', e => {
+    const btn = e.target.closest('.btn-reanudar');
+    if (btn) reanudar(btn.dataset.id, btn.dataset.modo, btn);
+  });
+
+  const nombreNicho = id => {
+    const nicho = typeof id === 'string' && id ? id : NICHO_IDIOMAS;
+    return perfiles.find(p => p.id === nicho)?.nombre || nicho;
+  };
+
   async function cargarLista() {
     const cont = $('lista');
     try {
@@ -477,14 +639,21 @@
         <div class="item">
           <h3>${esc(it.titulo)}</h3>
           <div class="meta">
-            ${esc(it.idioma?.toUpperCase())} · ${esc(it.nivel)} · ${it.formato === 'dialogo' ? 'Diálogo' : 'Una voz'} · ${esc(it.tts)}
-            · ${it.palabras} palabras${it.duracion ? ' · ' + fmtDur(it.duracion) : ''}
+            ${esc(nombreNicho(it.nicho))}
+            ${it.idioma ? `· ${esc(String(it.idioma).toUpperCase())}` : ''}${it.nivel ? ` · ${esc(it.nivel)}` : ''}
+            · ${it.formato === 'dialogo' ? 'Diálogo' : 'Una voz'} · ${esc(it.tts)}
+            ${it.palabras ? `· ${esc(it.palabras)} palabras` : ''}${it.duracion ? ' · ' + fmtDur(it.duracion) : ''}
             · ${new Date(it.fecha).toLocaleString()}
           </div>
+          ${it.etapaPendiente ? `<div class="pendiente">
+            ${it.enCurso ? 'En curso' : `Incompleto: falta ${esc(NOMBRES_ETAPA[it.etapaPendiente] || it.etapaPendiente)}`}
+            ${it.errorReanudable ? ` — ${esc(it.errorReanudable)}` : ''}
+          </div>` : ''}
+          ${it.reanudable ? `<button type="button" class="btn-reanudar" data-id="${esc(it.id)}" data-modo="${esc(it.modo || 'video')}">Reanudar</button>` : ''}
           ${it.video ? `<video controls preload="none" src="${esc(it.video)}"></video>` : it.mp3 ? `<audio controls preload="none" src="${esc(it.mp3)}"></audio>` : ''}
           ${it.capitulos?.length ? `<details><summary>Capítulos</summary><ol>${it.capitulos.map(c => `<li>${esc(c.inicio)} — ${esc(c.titulo)}</li>`).join('')}</ol></details>` : ''}
           <div class="links">
-            <a href="${esc(it.txt)}" target="_blank">Guion</a>
+            ${it.txt ? `<a href="${esc(it.txt)}" target="_blank">Guion</a>` : ''}
             ${it.mp3 ? `<a href="${esc(it.mp3)}" download>MP3</a>` : ''}
             ${it.video ? `<a href="${esc(it.video)}" download>MP4</a>` : ''}
             ${it.png ? `<a href="${esc(it.png)}" target="_blank">Imagen</a>` : ''}
@@ -497,8 +666,7 @@
     }
   }
 
-  cargarConfig();
-  cargarLista();
+  cargarConfig().then(cargarPerfiles).then(cargarLista);
 </script>
 </body>
 </html>

@@ -1,0 +1,38 @@
+{
+  "tareas": [
+    {
+      "id": "diario",
+      "tipo": "short",
+      "cron": "0 9 * * *",
+      "canal": "principal",
+      "publicarA": "18:00"
+    },
+    {
+      "id": "shorts-salud",
+      "tipo": "short",
+      "cron": "0 13 * * 1,3,5",
+      "nichos": ["salud_ejercicio", "salud_alimentacion"],
+      "privacidad": "unlisted"
+    },
+    {
+      "id": "largo-aleman-b1",
+      "tipo": "largo",
+      "cron": "0 2 * * 6",
+      "activo": false,
+      "canal": "idiomas",
+      "privacidad": "public",
+      "publicarA": "10:00",
+      "largo": { "nicho": "idiomas", "idioma": "de", "nivel": "B1", "minutos": 12, "formato": "dialogo", "genero": "femenino", "tts": "google" }
+    },
+    {
+      "id": "largo-motivacion",
+      "tipo": "largo",
+      "cron": "0 3 * * 0",
+      "activo": false,
+      "canal": "principal",
+      "privacidad": "public",
+      "publicarA": "18:00",
+      "largo": { "nicho": "motivacion", "minutos": 10, "formato": "monologo", "genero": "femenino", "tts": "google" }
+    }
+  ]
+}

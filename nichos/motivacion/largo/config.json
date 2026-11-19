@@ -1,0 +1,33 @@
+{
+  "nombre": "Motivación (largo)",
+  "descripcion": "Videos largos de motivación y crecimiento personal: una historia real que hilvana 3–5 principios prácticos",
+  "requiereIdioma": false,
+  "minutos": { "min": 5, "max": 20, "default": 10 },
+  "formatos": ["monologo"],
+  "defaults": { "formato": "monologo", "genero": "femenino", "segundosPorImagen": 10, "tts": "google" },
+  "palabrasPorMinuto": 130,
+  "minutosPorSeccion": 2,
+  "secciones": { "min": 5, "max": 7 },
+  "tono": "intense, human, warm and direct; concrete over abstract; short sentences with rhythm",
+  "ttsInstrucciones": "You are a motivational speaker recording a long-form video in Spanish. Intense but warm, close and sincere, like talking to one person who is struggling. Unhurried pace, slower than conversation. Use dramatic pauses before and after key phrases, lower your voice for vulnerable moments and build energy toward the climax. Never sound like an announcer or a salesperson.",
+  "tarjetas": ["frasesClave", "cita", "principio", "pregunta"],
+  "render": "remotion",
+  "musica": true,
+  "youtube": { "categoria": "22" },
+  "textos": {
+    "lineaPalabras": "\nThe creator wants these ideas, words or references included somewhere in the video (weave them in naturally): {{palabras}}\n",
+    "reglaInicio": "Opening: the very first 1-2 sentences are the hook planned in the outline (an uncomfortable truth, a direct question to the viewer or a story already in motion). Never start with a greeting, \"hey guys\", \"welcome\" or \"in this video\". Within the first 30 seconds the viewer must feel \"this is about me\" and know, in one sentence, what they will walk away with. No channel greeting at all.",
+    "reglaContinuacion": "Do NOT greet again or restart the video; continue seamlessly from the previous section.",
+    "reglaFinal": "This is the closing: deliver the emotional climax (pay off the story and every open loop), compress the principles into one memorable line, give ONE concrete action the viewer can take today, and end with a short, sincere call to subscribe tied to the message (not a generic plea). The last sentence must land hard.",
+    "reglaIntermedia": "Do NOT conclude the video or say goodbye; end with a one- or two-sentence open loop that makes the next section feel necessary (a question left hanging, the next beat of the story, a promise of what comes next).",
+    "etiquetaUsados": "Stories, people and examples",
+    "tipoFormato": { "monologo": "single-narrator motivational monologue" },
+    "formatoArte": { "monologo": "single narrator, cinematic motivational video" },
+    "personajes": {
+      "monologo": "if the script follows a person's story, ONE recurring protagonist: describe precisely (approximate age, build, face, hair, clothing and its colors) so they look identical in every image; the narrator never appears. Otherwise use anonymous, relatable people seen from behind, in silhouette or partially framed."
+    },
+    "formatoNota": { "monologo": "single narrator" },
+    "promptRespaldo": "A cinematic scene that visualizes this part of the story:",
+    "escenaRespaldo": "a lone person silhouetted against a dramatic dawn sky, cinematic light, hopeful mood"
+  }
+}

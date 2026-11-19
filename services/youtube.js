@@ -7,12 +7,17 @@ const CHANNELS_CONFIG = path.join(__dirname, '..', 'youtube-channels.json');
 const SCOPES = [
   'https://www.googleapis.com/auth/youtube.upload',
   'https://www.googleapis.com/auth/youtube.readonly',
+  // Needed by captions.insert and playlistItems.insert; channels authorized earlier must re-authorize to use them
+  'https://www.googleapis.com/auth/youtube.force-ssl',
 ];
 
 const { chat } = require('./openai');
 const { LANG_NAMES } = require('../utils/constantes');
 const { escribirJsonAtomico } = require('../utils/archivos');
 const { renderPrompt, joinHashtags, leerPromptArchivo } = require('../utils/prompts');
+const { ts } = require('../utils/log');
+const cuota = require('./cuotaYoutube');
+const { ErrorCuota } = cuota;
 
 // ── OAuth helpers ─────────────────────────────────────────────────────────────
 
@@ -150,6 +155,36 @@ async function generarMetadatosYoutube(tema, guion, idioma, nivel, { esShort = t
   return { titulo: tituloShort, descripcion, tags };
 }
 
+/**
+ * Title, description and tags of a long video from its profile's youtube-*.txt prompts
+ * (placeholders: tema, extracto, nivel, idioma, idioma_nombre, idioma_corto, tipo_video, nombre_nicho, tono).
+ * The 'idiomas' profile keeps using generarMetadatosYoutube (same prompts, same output).
+ * @param {object} perfil - cargarPerfilLargo() result
+ */
+async function generarMetadatosLargo(tema, guion, perfil, { idioma = perfil.idioma || 'es', nivel = '' } = {}) {
+  const langName = LANG_NAMES[idioma] || idioma;
+  const vars = {
+    tema,
+    nivel,
+    idioma,
+    idioma_nombre: langName,
+    idioma_corto:  langName.split(' ')[0],
+    extracto:      guion.slice(0, 300),
+    tipo_video:    'long-form video',
+    nombre_nicho:  perfil.nombreNicho,
+    tono:          perfil.tono,
+  };
+  const prompt = clave => renderPrompt(perfil.prompts[clave], vars).trim();
+
+  const [titulo, descripcion, tagsRaw] = await Promise.all([
+    gptMini(prompt('youtubeTitulo'), 100),
+    gptMini(prompt('youtubeDescripcion'), 600),
+    gptMini(prompt('youtubeTags'), 200),
+  ]);
+  const tags = tagsRaw.split(',').map(t => t.trim().replace(/^#/, '')).filter(Boolean).slice(0, 14);
+  return { titulo: titulo.trim().replace(/^["'«“]+|["'»”]+$/g, ''), descripcion: descripcion.trim(), tags };
+}
+
 // ── Subida a YouTube ──────────────────────────────────────────────────────────
 
 const CATEGORIA_DEFAULT = '27'; // Education
@@ -157,7 +192,93 @@ const CATEGORIA_DEFAULT = '27'; // Education
 /** YouTube category id: digits only, else the Education default. */
 const categoriaValida = c => (/^\d{1,3}$/.test(String(c ?? '')) ? String(c) : CATEGORIA_DEFAULT);
 
-async function subirVideo({ rutaVideo, titulo, descripcion, tags, canal, privacidad = 'private', publicarEn = null, categoria = CATEGORIA_DEFAULT }) {
+// BCP-47 language tag as YouTube expects it ('es', 'de', 'en-US', 'zh-Hans')
+const RE_IDIOMA   = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,3}$/;
+const RE_PLAYLIST = /^[\w-]{10,64}$/;
+const esIdiomaValido   = v => typeof v === 'string' && RE_IDIOMA.test(v);
+const esPlaylistValida = v => typeof v === 'string' && RE_PLAYLIST.test(v);
+
+const EXT_MINIATURA        = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png' };
+const EXT_SUBTITULOS       = { '.srt': 'application/octet-stream' };
+const MAX_BYTES_MINIATURA  = 2 * 1024 * 1024;
+const MAX_BYTES_SUBTITULOS = 10 * 1024 * 1024;
+
+function idiomaOpcional(valor, nombre, avisar) {
+  if (valor == null || valor === '') return null;
+  if (esIdiomaValido(valor)) return valor;
+  avisar(`${nombre} ignorado: código de idioma inválido "${String(valor).slice(0, 40)}".`);
+  return null;
+}
+
+/** Checks an optional local file (extension, regular file, size); returns { ruta, ext } or { error }. */
+function validarArchivoExtra(ruta, extensiones, maxBytes) {
+  if (typeof ruta !== 'string') return { error: 'ruta inválida.' };
+  const ext = path.extname(ruta).toLowerCase();
+  if (!extensiones[ext]) return { error: `extensión no permitida (${Object.keys(extensiones).join(', ')}).` };
+  let stat;
+  try { stat = fs.statSync(ruta); } catch { return { error: `no existe ${path.basename(ruta)}.` }; }
+  if (!stat.isFile()) return { error: 'no es un archivo.' };
+  if (stat.size === 0) return { error: 'archivo vacío.' };
+  if (stat.size > maxBytes) return { error: `supera ${Math.round(maxBytes / 1024 / 1024)} MB.` };
+  return { ruta, ext };
+}
+
+/** Runs a YouTube call and records its quota cost; a quotaExceeded response marks the day as exhausted. */
+async function llamarConCuota(operacion, fn) {
+  try {
+    const resultado = await fn();
+    cuota.registrarUso(operacion);
+    return resultado;
+  } catch (err) {
+    if (cuota.esErrorCuotaApi(err)) cuota.marcarAgotada();
+    else cuota.registrarUso(operacion);
+    throw err;
+  }
+}
+
+function razonesError(err) {
+  return [...(err?.errors || []), ...(err?.response?.data?.error?.errors || [])].map(e => e?.reason).filter(Boolean);
+}
+
+/** Post-upload extra: never throws, every failure becomes an aviso. */
+async function ejecutarExtra(operacion, nombre, fn, avisar) {
+  if (!cuota.hayCuota(operacion)) {
+    avisar(`${nombre} omitido: no queda cuota diaria para ${operacion}.`);
+    return false;
+  }
+  try {
+    await llamarConCuota(operacion, fn);
+    return true;
+  } catch (err) {
+    const estado  = err?.response?.status ?? err?.status ?? err?.code;
+    const razones = razonesError(err);
+    let detalle = err?.message || String(err);
+    if (cuota.esErrorCuotaApi(err)) detalle = 'cuota de YouTube agotada';
+    else if (razones.includes('insufficientPermissions') || /insufficient.*(scope|permission)/i.test(detalle)) {
+      detalle = 'permisos OAuth insuficientes (re-autoriza el canal en /youtube/auth)';
+    } else if (operacion === 'thumbnails.set' && Number(estado) === 403) {
+      detalle = 'el canal no puede subir miniaturas personalizadas (verifícalo en youtube.com/verify)';
+    }
+    avisar(`${nombre} falló (${operacion}${estado ? `, ${estado}` : ''}): ${detalle}`);
+    return false;
+  }
+}
+
+async function subirVideo({
+  rutaVideo, titulo, descripcion, tags, canal,
+  privacidad = 'private', publicarEn = null, categoria = CATEGORIA_DEFAULT,
+  sintetico = true, idioma = null, idiomaAudio = null, playlist = null,
+  miniatura = null, subtitulos = null, idiomaSubtitulos = null,
+}) {
+  const avisos = [];
+  const avisar = msg => {
+    avisos.push(msg);
+    console.warn(`[${ts()}] [YouTube] ${msg}`);
+  };
+
+  // Fails before any API call (auth refresh included) when the upload can't fit in today's quota
+  cuota.verificarCuota('videos.insert');
+
   const auth    = await obtenerClienteAutenticado(canal);
   const youtube = google.youtube({ version: 'v3', auth });
 
@@ -166,28 +287,71 @@ async function subirVideo({ rutaVideo, titulo, descripcion, tags, canal, privaci
   const status = {
     privacyStatus:           publicarEn ? 'private' : privacidad,
     selfDeclaredMadeForKids: false,
+    containsSyntheticMedia:  Boolean(sintetico),
   };
   if (publicarEn) status.publishAt = publicarEn;
 
-  const resp = await youtube.videos.insert({
-    part: 'snippet,status',
-    requestBody: {
-      snippet: {
-        title:       titulo,
-        description: descripcion,
-        tags,
-        categoryId:  categoriaValida(categoria),
-      },
-      status,
-    },
-    media: {
-      body: fs.createReadStream(rutaVideo),
-    },
-  });
+  const snippet = {
+    title:       titulo,
+    description: descripcion,
+    tags,
+    categoryId:  categoriaValida(categoria),
+  };
+  const lang      = idiomaOpcional(idioma, 'idioma', avisar);
+  const langAudio = idiomaOpcional(idiomaAudio, 'idiomaAudio', avisar) || lang;
+  if (lang) snippet.defaultLanguage = lang;
+  if (langAudio) snippet.defaultAudioLanguage = langAudio;
+
+  let resp;
+  try {
+    resp = await llamarConCuota('videos.insert', () => youtube.videos.insert({
+      part: 'snippet,status',
+      requestBody: { snippet, status },
+      media: { body: fs.createReadStream(rutaVideo) },
+    }));
+  } catch (err) {
+    if (cuota.esErrorCuotaApi(err)) {
+      throw new ErrorCuota(`YouTube rechazó la subida por cuota agotada: ${err.message}`, { operacion: 'videos.insert', cause: err });
+    }
+    throw err;
+  }
+
+  const videoId = resp.data.id;
+  const extra = (operacion, descripcionExtra, fn) => ejecutarExtra(operacion, descripcionExtra, fn, avisar);
+
+  if (miniatura) {
+    const archivo = validarArchivoExtra(miniatura, EXT_MINIATURA, MAX_BYTES_MINIATURA);
+    if (archivo.error) avisar(`Miniatura omitida: ${archivo.error}`);
+    else await extra('thumbnails.set', 'miniatura', () => youtube.thumbnails.set({
+      videoId,
+      media: { mimeType: EXT_MINIATURA[archivo.ext], body: fs.createReadStream(archivo.ruta) },
+    }));
+  }
+
+  if (subtitulos) {
+    const archivo   = validarArchivoExtra(subtitulos, EXT_SUBTITULOS, MAX_BYTES_SUBTITULOS);
+    const langSubs  = idiomaOpcional(idiomaSubtitulos, 'idiomaSubtitulos', avisar) || langAudio;
+    if (archivo.error) avisar(`Subtítulos omitidos: ${archivo.error}`);
+    else if (!langSubs) avisar('Subtítulos omitidos: falta idiomaSubtitulos (o idioma/idiomaAudio).');
+    else await extra('captions.insert', 'subtítulos', () => youtube.captions.insert({
+      part: 'snippet',
+      requestBody: { snippet: { videoId, language: langSubs, name: '', isDraft: false } },
+      media: { mimeType: 'application/octet-stream', body: fs.createReadStream(archivo.ruta) },
+    }));
+  }
+
+  if (playlist) {
+    if (!esPlaylistValida(playlist)) avisar(`Playlist omitida: id inválido "${String(playlist).slice(0, 80)}".`);
+    else await extra('playlistItems.insert', 'playlist', () => youtube.playlistItems.insert({
+      part: 'snippet',
+      requestBody: { snippet: { playlistId: playlist, resourceId: { kind: 'youtube#video', videoId } } },
+    }));
+  }
 
   return {
-    videoId: resp.data.id,
-    url:     `https://www.youtube.com/watch?v=${resp.data.id}`,
+    videoId,
+    url: `https://www.youtube.com/watch?v=${videoId}`,
+    avisos,
   };
 }
 
@@ -277,10 +441,10 @@ async function obtenerEstadisticasCanal(canal) {
   const ytApi = google.youtube({ version: 'v3', auth });
 
   // Info del canal
-  const chRes = await ytApi.channels.list({
+  const chRes = await llamarConCuota('list', () => ytApi.channels.list({
     part: 'snippet,statistics,contentDetails',
     mine: true,
-  });
+  }));
   const ch        = chRes.data.items?.[0];
   if (!ch) throw new Error('No se encontró el canal en YouTube.');
   const uploadsId = ch.contentDetails.relatedPlaylists.uploads;
@@ -301,21 +465,21 @@ async function obtenerEstadisticasCanal(canal) {
   };
 
   // Últimos 10 videos de la lista de subidos
-  const plRes = await ytApi.playlistItems.list({
+  const plRes = await llamarConCuota('list', () => ytApi.playlistItems.list({
     part:       'snippet',
     playlistId: uploadsId,
     maxResults: 10,
-  });
+  }));
   const items    = plRes.data.items || [];
   const videoIds = items.map(i => i.snippet.resourceId.videoId).join(',');
 
   if (!videoIds) return { canal: canalInfo, videos: [], resumen: null };
 
   // Estadísticas + duración + privacidad en un solo request
-  const vRes = await ytApi.videos.list({
+  const vRes = await llamarConCuota('list', () => ytApi.videos.list({
     part: 'snippet,statistics,contentDetails,status',
     id:   videoIds,
-  });
+  }));
 
   const ahora = Date.now();
   const videos = (vRes.data.items || [])
@@ -377,8 +541,13 @@ module.exports = {
   listarCanalesConfig,
   leerCanalesConfig,
   generarMetadatosYoutube,
+  generarMetadatosLargo,
   generarMetadatosShorts,
   subirVideo,
   categoriaValida,
+  esIdiomaValido,
+  esPlaylistValida,
+  ErrorCuota,
+  estadoCuota: cuota.estadoCuota,
   obtenerEstadisticasCanal,
 };

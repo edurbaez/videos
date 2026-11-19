@@ -163,6 +163,8 @@ async function ejecutarSinCola(p, emit) {
           canal:       youtube.canalYoutube,
           privacidad:  youtube.privacidadYoutube,
           publicarEn:  youtube.publicarYoutubeEn,
+          idioma,
+          playlist:    youtube.playlistYoutube || null,
         });
         emit('youtube_listo', { url: youtubeResult.url, videoId: youtubeResult.videoId });
         console.log(`[${ts()}] YouTube: video publicado → ${youtubeResult.url}`);

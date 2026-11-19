@@ -1,30 +1,31 @@
 import React from 'react';
 import { AbsoluteFill, Img, Sequence, interpolate, useCurrentFrame, useVideoConfig } from 'remotion';
-import { C, MARGEN, FUENTE, envolvente, activo } from './tema';
+import { MARGEN, FUENTE, envolvente, activo, temaDe } from './tema';
 import { Tarjeta } from './Tarjetas';
+import { TarjetaCentrada, CENTRADAS } from './TarjetasMotivacion';
 
-const TRANSICION = 0.8;
-const ZOOM = 0.12;
 // Same six moves as the FFmpeg renderer (x/y: crop position inside the free margin, 0 = left/top)
-const MOVIMIENTOS = [
-  { z: [1, 1 + ZOOM], x: [0.5, 0.5], y: [0.5, 0.5] },
-  { z: [1 + ZOOM * 0.8, 1 + ZOOM * 0.8], x: [0, 1], y: [0.4, 0.4] },
-  { z: [1 + ZOOM, 1], x: [0.5, 0.5], y: [0.3, 0.5] },
-  { z: [1 + ZOOM * 0.8, 1 + ZOOM * 0.8], x: [1, 0], y: [0.5, 0.5] },
-  { z: [1, 1 + ZOOM], x: [0.5, 0.3], y: [0.5, 0.3] },
-  { z: [1 + ZOOM, 1], x: [0.7, 0.5], y: [0.3, 0.5] },
+const movimientos = zoom => [
+  { z: [1, 1 + zoom], x: [0.5, 0.5], y: [0.5, 0.5] },
+  { z: [1 + zoom * 0.8, 1 + zoom * 0.8], x: [0, 1], y: [0.4, 0.4] },
+  { z: [1 + zoom, 1], x: [0.5, 0.5], y: [0.3, 0.5] },
+  { z: [1 + zoom * 0.8, 1 + zoom * 0.8], x: [1, 0], y: [0.5, 0.5] },
+  { z: [1, 1 + zoom], x: [0.5, 0.3], y: [0.5, 0.3] },
+  { z: [1 + zoom, 1], x: [0.7, 0.5], y: [0.3, 0.5] },
 ];
 const lerp = ([a, b], p) => a + (b - a) * p;
+const dentro = (lista, t) => lista.some(x => t >= x.inicio && t < x.fin);
 
-const Escena = ({ src, mov, largo, primera, ancho, alto }) => {
+const Escena = ({ src, mov, largo, primera, ancho, alto, tema }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const p = Math.min(1, frame / Math.max(1, largo - 1));
+  const MOVIMIENTOS = movimientos(tema.zoom);
   const m = MOVIMIENTOS[mov % MOVIMIENTOS.length];
   const z = lerp(m.z, p);
   const tx = (0.5 - lerp(m.x, p)) * (z - 1) * ancho;
   const ty = (0.5 - lerp(m.y, p)) * (z - 1) * alto;
-  const opacity = primera ? 1 : interpolate(frame, [0, TRANSICION * fps], [0, 1], { extrapolateRight: 'clamp' });
+  const opacity = primera ? 1 : interpolate(frame, [0, tema.transicion * fps], [0, 1], { extrapolateRight: 'clamp' });
   return (
     <AbsoluteFill style={{ opacity }}>
       <Img src={src} style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `translate(${tx}px, ${ty}px) scale(${z})` }} />
@@ -32,34 +33,37 @@ const Escena = ({ src, mov, largo, primera, ancho, alto }) => {
   );
 };
 
-const Fondo = ({ escenas, baseImagenes, fps, ancho, alto, total }) => (
-  <AbsoluteFill style={{ backgroundColor: C.fondo }}>
+const Fondo = ({ escenas, baseImagenes, fps, ancho, alto, total, tema }) => (
+  <AbsoluteFill style={{ backgroundColor: tema.c.fondo }}>
     {escenas.map((e, i) => {
       if (!e.archivo) return null;
-      const desde = i === 0 ? 0 : Math.max(0, Math.round((e.inicio - TRANSICION / 2) * fps));
-      const hasta = Math.min(total, Math.round((e.fin + TRANSICION / 2) * fps));
+      const desde = i === 0 ? 0 : Math.max(0, Math.round((e.inicio - tema.transicion / 2) * fps));
+      const hasta = Math.min(total, Math.round((e.fin + tema.transicion / 2) * fps));
       if (hasta <= desde) return null;
       return (
         <Sequence key={i} from={desde} durationInFrames={hasta - desde} layout="none">
-          <Escena src={`${baseImagenes}/${encodeURIComponent(e.archivo)}`} mov={e.mov} largo={hasta - desde} primera={i === 0} ancho={ancho} alto={alto} />
+          <Escena src={`${baseImagenes}/${encodeURIComponent(e.archivo)}`} mov={e.mov} largo={hasta - desde} primera={i === 0} ancho={ancho} alto={alto} tema={tema} />
         </Sequence>
       );
     })}
-    <AbsoluteFill style={{ background: 'linear-gradient(180deg, rgba(0,0,0,0.28) 0%, rgba(0,0,0,0) 22%, rgba(0,0,0,0) 58%, rgba(0,0,0,0.55) 100%)' }} />
+    <AbsoluteFill style={{ background: tema.velo }} />
   </AbsoluteFill>
 );
 
-const Subtitulos = ({ frases, t, fps }) => {
+const Subtitulos = ({ frases, ocultar, t, tema }) => {
   const f = activo(frases, t);
-  if (!f) return null;
+  if (!f || dentro(ocultar, t)) return null;
+  const C = tema.c;
+  const st = tema.subtitulos;
   const opacidad = interpolate(t, [f.inicio, f.inicio + 0.12, f.fin - 0.12, f.fin], [0, 1, 1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
   const colorVoz = f.voz === 'F' ? C.vozF : f.voz === 'M' ? C.vozM : null;
   return (
-    <div style={{ position: 'absolute', left: MARGEN, right: MARGEN, bottom: 54, display: 'flex', justifyContent: 'center', opacity: opacidad }}>
+    <div style={{ position: 'absolute', left: MARGEN, right: MARGEN, bottom: st.bottom, display: 'flex', justifyContent: 'center', opacity: opacidad }}>
       <div style={{
-        maxWidth: 1480, padding: '14px 30px 16px', borderRadius: 18, background: 'rgba(8, 12, 22, 0.78)',
-        fontFamily: FUENTE, fontSize: 52, fontWeight: 600, lineHeight: 1.3, textAlign: 'center', color: C.texto,
+        maxWidth: st.maxWidth, padding: '14px 30px 16px', borderRadius: 18, background: st.caja ? 'rgba(8, 12, 22, 0.78)' : undefined,
+        fontFamily: FUENTE, fontSize: st.fontSize, fontWeight: st.fontWeight, lineHeight: 1.3, textAlign: 'center', color: C.texto,
         borderLeft: colorVoz ? `8px solid ${colorVoz}` : undefined,
+        textShadow: st.caja ? undefined : '0 2px 10px rgba(0,0,0,0.9)',
       }}>
         {colorVoz ? (
           <span style={{ display: 'inline-block', marginRight: 16, padding: '0 14px', borderRadius: 10, fontSize: 32, fontWeight: 800, lineHeight: '46px', verticalAlign: 6, background: colorVoz, color: C.fondo }}>{f.voz}</span>
@@ -79,7 +83,7 @@ const Subtitulos = ({ frases, t, fps }) => {
   );
 };
 
-const Callout = ({ callouts, t, fps }) => {
+const Callout = ({ callouts, t, fps, C }) => {
   const c = activo(callouts, t);
   if (!c) return null;
   const { entrada, opacidad } = envolvente(t, c.inicio, c.fin, fps);
@@ -95,11 +99,11 @@ const Callout = ({ callouts, t, fps }) => {
   );
 };
 
-const TituloIntro = ({ titulo, subtitulo, intro, t, fps }) => {
+const TituloIntro = ({ titulo, subtitulo, intro, t, fps, C }) => {
   if (t >= intro.fin) return null;
   const { entrada, opacidad } = envolvente(t, 0, intro.fin, fps, 0.6);
   return (
-    <AbsoluteFill style={{ opacity: opacidad, background: 'linear-gradient(135deg, rgba(11,18,32,0.94) 0%, rgba(11,18,32,0.78) 100%)', justifyContent: 'center', alignItems: 'center', fontFamily: FUENTE }}>
+    <AbsoluteFill style={{ opacity: opacidad, background: C.introFondo || 'linear-gradient(135deg, rgba(11,18,32,0.94) 0%, rgba(11,18,32,0.78) 100%)', justifyContent: 'center', alignItems: 'center', fontFamily: FUENTE }}>
       <div style={{ maxWidth: 1500, textAlign: 'center', transform: `translateY(${(1 - entrada) * 30}px)` }}>
         <div style={{ fontSize: 88, fontWeight: 800, lineHeight: 1.12, color: C.texto, letterSpacing: -1.5 }}>{titulo}</div>
         <div style={{ width: 160 * entrada, height: 8, borderRadius: 4, background: C.acento, margin: '40px auto 30px' }} />
@@ -109,8 +113,8 @@ const TituloIntro = ({ titulo, subtitulo, intro, t, fps }) => {
   );
 };
 
-const TituloCapitulo = ({ capitulos, etiqueta, t, fps }) => {
-  const c = capitulos.slice(1).find(x => t >= x.inicio && t < x.inicio + 3);
+const TituloCapitulo = ({ capitulos, etiqueta, t, fps, C }) => {
+  const c = capitulos.slice(1).find(x => !x.oculto && t >= x.inicio && t < x.inicio + 3);
   if (!c) return null;
   const fin = c.inicio + 3;
   const { entrada, opacidad } = envolvente(t, c.inicio, fin, fps, 0.45);
@@ -126,7 +130,7 @@ const TituloCapitulo = ({ capitulos, etiqueta, t, fps }) => {
   );
 };
 
-const Progreso = ({ t, duracion, capitulos }) => (
+const Progreso = ({ t, duracion, capitulos, C }) => (
   <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 8, background: 'rgba(255,255,255,0.16)' }}>
     <div style={{ width: `${Math.min(100, (t / duracion) * 100)}%`, height: '100%', background: C.acento }} />
     {capitulos.slice(1).map(c => (
@@ -140,17 +144,20 @@ export const Largo = (props) => {
   const { fps, durationInFrames, width, height } = useVideoConfig();
   const t = frame / fps;
   const { escenas, frases, callouts, tarjetas, capitulos, intro, titulo, etiquetas, duracion, baseImagenes } = props;
+  const tema = temaDe(props.tema);
+  const C = tema.c;
   const tarjeta = activo(tarjetas, t);
   const primer = capitulos[0];
   return (
     <AbsoluteFill style={{ backgroundColor: C.fondo, fontFamily: FUENTE }}>
-      <Fondo escenas={escenas} baseImagenes={baseImagenes} fps={fps} ancho={width} alto={height} total={durationInFrames} />
-      <Callout callouts={callouts} t={t} fps={fps} />
-      {tarjeta ? <Tarjeta tarjeta={tarjeta} etiquetas={etiquetas} t={t} fps={fps} /> : null}
-      <TituloCapitulo capitulos={capitulos} etiqueta={etiquetas.capitulo || ''} t={t} fps={fps} />
-      <TituloIntro titulo={titulo} subtitulo={primer ? `${primer.n} · ${primer.titulo}` : ''} intro={intro} t={t} fps={fps} />
-      <Subtitulos frases={frases} t={t} fps={fps} />
-      <Progreso t={t} duracion={duracion} capitulos={capitulos} />
+      <Fondo escenas={escenas} baseImagenes={baseImagenes} fps={fps} ancho={width} alto={height} total={durationInFrames} tema={tema} />
+      <Callout callouts={callouts} t={t} fps={fps} C={C} />
+      {tarjeta && CENTRADAS.has(tarjeta.tipo) ? <TarjetaCentrada tarjeta={tarjeta} etiquetas={etiquetas} t={t} fps={fps} C={C} /> : null}
+      {tarjeta && !CENTRADAS.has(tarjeta.tipo) ? <Tarjeta tarjeta={tarjeta} etiquetas={etiquetas} t={t} fps={fps} C={C} /> : null}
+      <TituloCapitulo capitulos={capitulos} etiqueta={etiquetas.capitulo || ''} t={t} fps={fps} C={C} />
+      <TituloIntro titulo={titulo} subtitulo={primer ? `${primer.n} · ${primer.titulo}` : ''} intro={intro} t={t} fps={fps} C={C} />
+      <Subtitulos frases={frases} ocultar={props.ocultarSubtitulos || []} t={t} tema={tema} />
+      <Progreso t={t} duracion={duracion} capitulos={capitulos} C={C} />
     </AbsoluteFill>
   );
 };

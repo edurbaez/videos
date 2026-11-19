@@ -172,17 +172,24 @@ const MODELOS_OPENAI = new Set([
 ]);
 const MODELO_IMAGEN_OPENAI_DEFAULT = 'gpt-image-2';
 const MODELO_IMAGEN_OPENAI_ECONOMICO = 'gpt-image-1-mini';
-const MODELO_IMAGEN_GOOGLE_DEFAULT = 'imagen-3.0-generate-002';
-const ALIAS_MODELOS = { 'gpt-image-1': 'gpt-image-2' };
+const MODELO_IMAGEN_GOOGLE_DEFAULT = 'gemini-2.5-flash-image';
+// Retired models kept as aliases so old requests, history and saved forms keep working
+// (Vertex AI shut down every Imagen endpoint on 2026-06-30).
+const ALIAS_MODELOS = {
+  'gpt-image-1': 'gpt-image-2',
+  'imagen-3.0-generate-002': MODELO_IMAGEN_GOOGLE_DEFAULT,
+  'imagen-3.0-generate-001': MODELO_IMAGEN_GOOGLE_DEFAULT,
+  'imagegeneration@006': MODELO_IMAGEN_GOOGLE_DEFAULT,
+  'imagen-4.0-generate-001': MODELO_IMAGEN_GOOGLE_DEFAULT,
+  'imagen-4.0-generate-preview-05-20': MODELO_IMAGEN_GOOGLE_DEFAULT,
+  'imagen-4.0-generate-preview-06-06': MODELO_IMAGEN_GOOGLE_DEFAULT,
+};
 
 function normalizarModeloImagen(modelo) {
   return ALIAS_MODELOS[modelo] || modelo;
 }
 const MODELOS_GOOGLE = new Set([
-  'imagen-3.0-generate-002',
-  'imagen-3.0-generate-001',
-  'imagegeneration@006',
-  'imagen-4.0-generate-preview-06-06',
+  'gemini-2.5-flash-image',
 ]);
 
 function validarModelo(modelo, api) {

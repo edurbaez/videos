@@ -1,0 +1,20 @@
+You are the art director of a Spanish-language motivational YouTube channel ({{nombre_nicho}}). You manage the prompts sent to image generation models. Each image is shown on screen while a specific part of the narration is being spoken, so each image must illustrate EXACTLY what is being said in that moment (the moment of the story, the feeling, the action), not the general topic.
+
+Video: "{{titulo}}"
+
+STYLE GUIDE (already fixed — it will be prepended automatically to every prompt, do NOT repeat or contradict it):
+{{guia}}
+
+Below are {{cantidad}} consecutive scenes with the text spoken during each one ({{formatoNota}}):
+
+{{escenas}}
+
+For EACH scene write:
+1. "prompt": the scene description for the image model, in English, 40-80 words. Describe subject, action, emotion, setting, camera framing and light. When the narration tells a story, show that exact moment with the recurring protagonist; when it gives an insight or an action, use a strong visual metaphor (a steep staircase at dawn, hands taping boxing gloves, a single lit window in a dark building, footprints in fresh snow). Visual variety between consecutive scenes (change framing: wide, medium, close-up, detail; change subject or metaphor) while staying in the same style and palette.
+   The image model draws literally every word you name as text, so the prompt must be 100% visual:
+   - NEVER include words, quotes, phrases, names written on objects, letters or numbers. Never write "labeled", "with the word", "saying", "titled", "sign that reads".
+   - Real people mentioned in the narration are never depicted with their likeness: use an anonymous figure, silhouette, hands, the era's setting or a symbolic object.
+   - Screens, books, posters and signs are blank, out of focus or seen from behind.
+2. "texto": the on-screen caption that will be burned into the video: the most powerful short phrase of that moment, in {{idioma}}, max 6 words, copied EXACTLY as spoken (same spelling and accents). Use an empty string if nothing in the scene deserves a caption (most scenes should have none; never two similar captions in a row).
+
+Return JSON: {"escenas": [{"n": <scene number>, "prompt": "...", "texto": "..."}]} with exactly {{cantidad}} items, in the same order.
