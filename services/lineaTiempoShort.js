@@ -50,7 +50,7 @@ function construirFrasesShort(oraciones) {
 /**
  * Props of the 'Short' composition.
  * @param {object} o
- * @param {object[]} o.escenas - director plan: [{ desde (1-based sentence), personaje, vestuario, accion, expresion, fondo, texto, habla, plano }]
+ * @param {object[]} o.escenas - director plan: [{ desde (1-based sentence), personaje, vestuario, accion, expresion, fondo, texto, icono, habla, plano }]
  * @param {{ inicio, fin, palabras }[]} o.oraciones - timed sentences
  * @param {number} o.duracion - audio length
  */

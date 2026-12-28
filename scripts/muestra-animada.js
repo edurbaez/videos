@@ -1,4 +1,4 @@
-// Renders the character catalogue sample: node scripts/muestra-animada.js [lamina|video] [--reusar] [--rapido]
+// Renders the character catalogue sample: node scripts/muestra-animada.js [lamina [sheet name prefix]|video] [--reusar] [--rapido]
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -18,7 +18,8 @@ const SALIDA = path.join(RAIZ, 'output', 'videos');
   });
   const comun = { serveUrl, logLevel: 'error', chromiumOptions: { gl: process.platform === 'win32' ? 'angle' : null } };
   if (!args.includes('video')) {
-    await Promise.all(['Acciones', 'Vestuario', 'Fondos'].map(async id => {
+    const filtro = args.slice(args.indexOf('lamina') + 1).find(a => !a.startsWith('--')) || '';
+    await Promise.all(['Acciones', 'Vestuario', 'Fondos', 'Iconos', 'IconosEscena'].filter(id => id.startsWith(filtro)).map(async id => {
       const composition = await selectComposition({ ...comun, id });
       await renderStill({ ...comun, composition, output: path.join(SALIDA, `muestra-${id.toLowerCase()}.png`) });
     }));

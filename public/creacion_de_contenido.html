@@ -1346,7 +1346,7 @@ function vEscucharProgreso(id, btn) {
           `<span class="sb-num">Escena ${i + 1}</span>` +
           `<span class="sb-emocion">${escHtml(esc.expresion)}</span>` +
         `</div>` +
-        `<div class="sb-desc">${escHtml(`${esc.personaje} · ${esc.accion} · ${esc.vestuario} · ${esc.fondo}`)}</div>` +
+        `<div class="sb-desc">${escHtml(`${esc.personaje} · ${esc.accion} · ${esc.vestuario} · ${esc.fondo}${esc.icono ? ` · ${esc.icono}` : ''}`)}</div>` +
         `<div class="sb-desc sb-ambiente">${escHtml(esc.texto || '')}</div>` +
         `<div class="sb-prompt">${escHtml(esc.narracion || '')}</div>`;
       list.appendChild(item);

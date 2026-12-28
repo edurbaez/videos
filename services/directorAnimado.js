@@ -13,8 +13,8 @@ let catalogoPromesa = null;
 function cargarCatalogo() {
   catalogoPromesa ||= Promise.all([
     import('../remotion/catalogo/personajes.js'), import('../remotion/catalogo/vestuarios.js'), import('../remotion/catalogo/acciones.js'),
-    import('../remotion/catalogo/expresiones.js'), import('../remotion/catalogo/escenarios.js'),
-  ]).then(([p, v, a, e, f]) => ({ personaje: p.PERSONAJES, vestuario: v.VESTUARIOS, accion: a.ACCIONES, expresion: e.EXPRESIONES, fondo: f.ESCENARIOS }));
+    import('../remotion/catalogo/expresiones.js'), import('../remotion/catalogo/escenarios.js'), import('../remotion/catalogo/iconos.js'),
+  ]).then(([p, v, a, e, f, i]) => ({ personaje: p.PERSONAJES, vestuario: v.VESTUARIOS, accion: a.ACCIONES, expresion: e.EXPRESIONES, fondo: f.ESCENARIOS, icono: i.ICONOS }));
   return catalogoPromesa;
 }
 
@@ -32,8 +32,8 @@ function limpiarTexto(v) {
 }
 
 /**
- * Turns whatever the model returned into a valid plan: unknown ids fall back to safe ones, starts are
- * sorted and unique, and an unusable answer becomes a default plan.
+ * Turns whatever the model returned into a valid plan: unknown ids fall back to safe ones (no icon at all
+ * for icons, never a made-up one), starts are sorted and unique, and an unusable answer becomes a default plan.
  */
 function normalizarPlan(escenas, { totalOraciones, narrador, catalogo, fondo = 'casa' }) {
   const vistos = new Set();
@@ -50,6 +50,7 @@ function normalizarPlan(escenas, { totalOraciones, narrador, catalogo, fondo = '
     const elegir = (grupo, def) => (tiene(catalogo[grupo], e[grupo]) ? e[grupo] : def);
     const personaje = elegir('personaje', narrador);
     const accion = elegir('accion', RESPALDO[i % RESPALDO.length]);
+    const icono = tiene(catalogo.icono, e.icono) ? e.icono : '';
     const escena = {
       desde: i === 0 ? 1 : e.desde,
       personaje,
@@ -58,6 +59,7 @@ function normalizarPlan(escenas, { totalOraciones, narrador, catalogo, fondo = '
       expresion: elegir('expresion', 'neutral'),
       fondo: elegir('fondo', anterior?.fondo || fondo),
       texto: limpiarTexto(e.texto),
+      icono: icono === anterior?.icono ? '' : icono,
       // Only the owner of the voice moves the mouth, and never while exercising
       habla: personaje === narrador && catalogo.accion[accion].habla !== false,
     };
@@ -86,7 +88,7 @@ async function planificarEscenasAnimadas({ guion, voz, nichoConfig }) {
     oraciones: oraciones.map((o, i) => `${i + 1}. ${o}`).join('\n'),
     min_escenas: Math.min(max, 4), max_escenas: max,
     personajes: listar(catalogo.personaje), vestuarios: listar(catalogo.vestuario), acciones: listar(catalogo.accion),
-    expresiones: listar(catalogo.expresion), fondos: listar(catalogo.fondo),
+    expresiones: listar(catalogo.expresion), fondos: listar(catalogo.fondo), iconos: listar(catalogo.icono),
   });
   const respuesta = await chat({ model: 'gpt-4o', prompt, temperature: 0.7, json: true });
   let escenas = null;

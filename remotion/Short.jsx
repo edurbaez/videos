@@ -3,17 +3,17 @@ import { AbsoluteFill, Sequence, interpolate, spring, useCurrentFrame, useVideoC
 import { FUENTE, activo } from './tema';
 import { Personaje } from './personajes/Personaje.jsx';
 import { aperturaBoca } from './personajes/boca.js';
+import { coronilla } from './personajes/geometria.js';
 import { PERSONAJES } from './catalogo/personajes.js';
 import { ACCIONES } from './catalogo/acciones.js';
 import { Fondo } from './catalogo/Fondos.jsx';
+import { Icono } from './catalogo/Iconos.jsx';
+import { RADIO_ICONO, sitioIcono } from './catalogo/iconos.js';
 
 const ACENTO = '#FFC845';
 const BORDE = '#141824';
 const ACERCAMIENTO = 0.05;
 const CENTRO = { senalar: 107, flexion: 103, plancha: 103, sentado: 97, cansado: 104, sentadilla: 104 };
-
-/** Top of the head of a standing character, in scene units. */
-const coronilla = ({ cuerpo: c }) => 112 - 47 * c.pierna - 34 * c.torso - 4.6 - 16 * c.cabeza;
 
 /**
  * Camera for a scene: 'medio' (from the knees up) or 'entero' (feet at 68 % of the height, above the subtitles).
@@ -22,12 +22,21 @@ const coronilla = ({ cuerpo: c }) => 112 - 47 * c.pierna - 34 * c.torso - 4.6 - 
 function encuadre({ personaje, accion, plano, texto }, p, proporcion) {
   const tumbado = accion === 'flexion' || accion === 'plancha';
   // With a label on top, standing characters are framed wider so their head stays below it
-  const conRotulo = texto && !tumbado ? (116 - coronilla(PERSONAJES[personaje])) / (0.48 * (1 - ACERCAMIENTO)) : 0;
+  const conRotulo = texto && !tumbado ? (116 - coronilla(PERSONAJES[personaje].cuerpo)) / (0.48 * (1 - ACERCAMIENTO)) : 0;
   const alto = (plano === 'medio' ? 138 : tumbado ? 236 : Math.max(214, conRotulo)) * (1 - ACERCAMIENTO * p);
   const ancho = alto * proporcion;
-  const y = plano === 'medio' ? coronilla(PERSONAJES[personaje]) - alto * 0.24 : 116 - alto * 0.68;
+  const y = plano === 'medio' ? coronilla(PERSONAJES[personaje].cuerpo) - alto * 0.24 : 116 - alto * 0.68;
   return `${(CENTRO[accion] || 100) - ancho / 2} ${y} ${ancho} ${alto}`;
 }
+
+const IconoEscena = ({ e, t }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const { x, y, radio } = sitioIcono({ cuerpo: PERSONAJES[e.personaje].cuerpo, accion: e.accion, plano: e.plano });
+  // No bounce: the free spot is barely larger than the disc
+  const salida = spring({ frame: frame - 6, fps, config: { damping: 200 } });
+  return <g transform={`translate(${x} ${y}) scale(${radio / RADIO_ICONO})`}><Icono id={e.icono} t={t} salida={salida} /></g>;
+};
 
 const Escena = ({ e, palabras, largo }) => {
   const frame = useCurrentFrame();
@@ -37,6 +46,7 @@ const Escena = ({ e, palabras, largo }) => {
   return (
     <svg viewBox={encuadre(e, Math.min(1, frame / Math.max(1, largo)), width / height)} width={width} height={height}>
       <Fondo id={e.fondo} x={t * velocidad * PERSONAJES[e.personaje].cuerpo.pierna} />
+      {e.icono ? <IconoEscena e={e} t={t} /> : null}
       <Personaje id={e.personaje} vestuario={e.vestuario} accion={e.accion} expresion={e.expresion} t={t} boca={e.habla ? aperturaBoca(palabras, e.inicio + t) : 0} />
     </svg>
   );

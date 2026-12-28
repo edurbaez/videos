@@ -83,8 +83,29 @@ test('normalizarPlan replaces unknown ids, bad starts and unsafe labels', async 
   assert.equal(plan[0].texto, 'Hazlo ya');
   assert.equal(plan[0].habla, false);
   assert.equal(plan[1].texto, '');
-  for (const e of plan) for (const g of Object.keys(catalogo)) assert.ok(Object.hasOwn(catalogo[g], e[g]), `${g}=${e[g]}`);
+  for (const e of plan) for (const g of Object.keys(catalogo)) assert.ok((g === 'icono' && e[g] === '') || Object.hasOwn(catalogo[g], e[g]), `${g}=${e[g]}`);
   assert.deepEqual(director.normalizarPlan(plan, { totalOraciones: 4, narrador: 'ana', catalogo }), plan, 'idempotent (it runs again on resume)');
+});
+
+test('normalizarPlan keeps known icons, drops the rest and never repeats one in a row', async () => {
+  const catalogo = await director.cargarCatalogo();
+  const iconosDe = iconos => {
+    const opciones = { totalOraciones: iconos.length, narrador: 'ana', catalogo };
+    const plan = director.normalizarPlan(iconos.map((icono, i) => ({ desde: i + 1, accion: 'pensar', icono })), opciones);
+    assert.deepEqual(director.normalizarPlan(plan, opciones), plan, 'idempotent');
+    return plan.map(e => e.icono);
+  };
+  assert.deepEqual(iconosDe(['cerebro', 'dragon', '__proto__', 7, undefined, 'luna']), ['cerebro', '', '', '', '', 'luna']);
+  assert.deepEqual(iconosDe(['luna', 'luna', 'luna', 'perro']), ['luna', '', 'luna', 'perro']);
+});
+
+test('the director is offered every icon', async () => {
+  respuestaChat = JSON.stringify(PLAN);
+  await director.planificarEscenasAnimadas({ guion: GUION, voz: 'femenino', nichoConfig });
+  const ids = Object.keys((await director.cargarCatalogo()).icono);
+  assert.equal(ids.length, 20);
+  for (const id of ids) assert.ok(promptChat.includes(`- ${id}: `), id);
+  assert.ok(!promptChat.includes('{{'));
 });
 
 test('an unusable answer becomes a default plan', async () => {
@@ -97,8 +118,9 @@ test('an unusable answer becomes a default plan', async () => {
 
 test('timeline: scenes cover the whole audio without gaps and short ones are absorbed', () => {
   const oraciones = [[0.2, 3], [3.2, 4], [4.1, 8], [11.5, 12]].map(([inicio, fin]) => ({ inicio, fin, palabras: [] }));
-  const l = construirLineaTiempoShort({ escenas: [1, 2, 3, 4].map(desde => ({ desde, n: desde, accion: 'pensar' })), oraciones, duracion: 12, plataforma: 'instagram_reels' });
+  const l = construirLineaTiempoShort({ escenas: [1, 2, 3, 4].map(desde => ({ desde, n: desde, accion: 'pensar', icono: desde === 1 ? 'luna' : '' })), oraciones, duracion: 12, plataforma: 'instagram_reels' });
   assert.deepEqual(l.escenas.map(e => e.n), [1, 3], 'the short scene is dropped, not the one after it');
+  assert.deepEqual(l.escenas.map(e => e.icono), ['luna', '']);
   assert.equal(l.fps, 30);
   assert.equal(l.duracionFrames, 360);
   assert.deepEqual(l.escenas.map(e => [e.inicio, e.fin]), [[0, 4.1], [4.1, 12]]);

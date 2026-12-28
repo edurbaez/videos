@@ -7,6 +7,9 @@ import { EXPRESIONES } from './catalogo/expresiones.js';
 import { ACCIONES } from './catalogo/acciones.js';
 import { ESCENARIOS } from './catalogo/escenarios.js';
 import { Fondo } from './catalogo/Fondos';
+import { Icono } from './catalogo/Iconos.jsx';
+import { ICONOS } from './catalogo/iconos.js';
+import { Short } from './Short';
 
 // Separate entry point: the production bundle (index.jsx) does not include any of this
 const FPS = 25;
@@ -85,10 +88,47 @@ const celdasFondos = [
   ...ids(ESCENARIOS).map(id => ({ etiqueta: '', nodo: <svg viewBox="0 -100 142 252" width="100%" height="100%"><Fondo id={id} x={100} /></svg> })),
 ];
 
+// Loose icons, large and at the size they have on a phone
+const celdasIconos = ids(ICONOS).map(id => ({
+  etiqueta: id,
+  nodo: (
+    <svg viewBox="-20 -18 60 34" width="100%" height="100%" style={{ background: '#DCE4F0' }}>
+      <Icono id={id} t={0} />
+      <g transform="translate(28 4) scale(0.5)"><Icono id={id} t={0} /></g>
+    </svg>
+  ),
+}));
+
+// The real Short at the end of a scene (closest camera), with the largest margins of the three platforms
+const ZONA = { top: 250, bottom: 440, left: 60, right: 140 };
+const FIN_ESCENA = 99;
+const FRASE = { inicio: 0, fin: 9, palabras: ['Tu', 'cerebro', 'necesita', 'descanso'].map((t, i) => ({ t, i: i * 0.3, f: i * 0.3 + 0.3 })) };
+const CuadroShort = ({ e, ancho }) => (
+  <div style={{ width: 1080, height: 1920, transform: `scale(${ancho / 1080})`, transformOrigin: '0 0' }}>
+    <Sequence width={1080} height={1920} durationInFrames={FIN_ESCENA + 1} freeze={FIN_ESCENA}>
+      <Short escenas={[{ ...e, inicio: 0, fin: 4 }]} frases={[FRASE]} zona={ZONA} />
+    </Sequence>
+  </div>
+);
+const COLUMNAS_ESCENAS = 6;
+const celdasIconosEscena = [...ids(ACCIONES).map(accion => [accion, 'entero']), ['explicar', 'medio'], ['pensar', 'medio']]
+  .flatMap(([accion, plano]) => ids(PERSONAJES).map(personaje => ({ accion, plano, personaje })))
+  .map((e, i) => ({
+    etiqueta: `${e.accion} · ${e.plano}`,
+    nodo: (
+      <CuadroShort
+        ancho={1800 / COLUMNAS_ESCENAS}
+        e={{ ...e, icono: ids(ICONOS)[i % ids(ICONOS).length], vestuario: ids(VESTUARIOS)[i % 3], expresion: 'neutral', fondo: ids(ESCENARIOS)[(i >> 1) % 4], texto: 'Mejora memoria, humor y ánimo ya', habla: false }}
+      />
+    ),
+  }));
+
 const HOJAS = {
   Acciones: { celdas: celdasAcciones, columnas: 8, proporcion: 1.03 },
   Vestuario: { celdas: celdasVestuario, columnas: 7, proporcion: 1.4 },
   Fondos: { celdas: celdasFondos, columnas: 7, proporcion: 16 / 9 },
+  Iconos: { celdas: celdasIconos, columnas: 5, proporcion: 34 / 60 },
+  IconosEscena: { celdas: celdasIconosEscena, columnas: COLUMNAS_ESCENAS, proporcion: 16 / 9 },
 };
 
 registerRoot(() => (
@@ -96,7 +136,7 @@ registerRoot(() => (
     <Composition id="Muestra" component={Muestra} width={1080} height={1920} fps={FPS} durationInFrames={ESCENAS.length * SEGUNDOS * FPS} />
     {ids(HOJAS).map(n => {
       const h = HOJAS[n];
-      return <Composition key={n} id={n} component={Hoja} defaultProps={{ hoja: n }} width={1800} height={Math.round((1800 / h.columnas) * h.proporcion * Math.ceil(h.celdas.length / h.columnas))} fps={FPS} durationInFrames={1} />;
+      return <Composition key={n} id={n} component={Hoja} defaultProps={{ hoja: n }} width={1800} height={Math.round((1800 / h.columnas) * h.proporcion * Math.ceil(h.celdas.length / h.columnas))} fps={FPS} durationInFrames={FIN_ESCENA + 1} />;
     })}
   </>
 ));

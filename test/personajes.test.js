@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const cargar = async () => {
   const [motor, geo, p, v, e, a] = await Promise.all([
@@ -78,5 +80,57 @@ test('al caminar, el pie apoyado retrocede a la velocidad del suelo (no patina)'
   for (let t = 0.12; t < 0.36; t += dt) {
     const v = (caminar.pose(t).pies[0][0] - caminar.pose(t + dt).pies[0][0]) / dt;
     assert.ok(Math.abs(v - caminar.velocidad) < 0.5, `t=${t.toFixed(2)} v=${v}`);
+  }
+});
+
+const PASOS = [1, 2, 3, 4, 5, 6].map(k => k / 6);
+/** Calls visitar(x, y) along a path of absolute M L C Q commands (curves are sampled, not just their vertices). */
+function recorrer(d, visitar) {
+  let x = 0, y = 0;
+  for (const [, orden, resto] of d.matchAll(/([A-Z])([^A-Z]*)/g)) {
+    if (orden === 'Z') continue;
+    const n = (resto.match(/-?[\d.]+/g) || []).map(Number);
+    const paso = { M: 2, L: 2, Q: 4, C: 6 }[orden];
+    assert.ok(paso, `path command ${orden}`);
+    for (let i = 0; i < n.length; i += paso) {
+      const [a, b, c, e] = n.slice(i, i + 4);
+      const [fx, fy] = [n[i + paso - 2], n[i + paso - 1]];
+      for (const k of orden === 'M' ? [1] : PASOS) {
+        const j = 1 - k;
+        if (paso === 6) visitar(j ** 3 * x + 3 * j * j * k * a + 3 * j * k * k * c + k ** 3 * fx, j ** 3 * y + 3 * j * j * k * b + 3 * j * k * k * e + k ** 3 * fy);
+        else if (paso === 4) visitar(j * j * x + 2 * j * k * a + k * k * fx, j * j * y + 2 * j * k * b + k * k * fy);
+        else if (orden === 'M') visitar(fx, fy);
+        else visitar(j * x + k * fx, j * y + k * fy);
+      }
+      [x, y] = [fx, fy];
+    }
+  }
+}
+
+test('cada icono tiene nombre, uso y dibujo, y cada acción un sitio para él', async () => {
+  const [m, i] = await Promise.all([cargar(), import('../remotion/catalogo/iconos.js')]);
+  // Node cannot load .jsx, so the drawings are checked as text
+  const jsx = fs.readFileSync(path.join(__dirname, '../remotion/catalogo/Iconos.jsx'), 'utf8');
+  for (const [id, v] of Object.entries(i.ICONOS)) {
+    assert.ok(v.nombre && v.uso, id);
+    assert.match(jsx, new RegExp(`^  ${id}: `, 'm'));
+  }
+  assert.deepEqual(Object.keys(i.POSICION_ICONO).sort(), Object.keys(m.ACCIONES).sort());
+});
+
+test('el disco del icono no toca al personaje en ninguna acción', async () => {
+  const [m, { sitioIcono }] = await Promise.all([cargar(), import('../remotion/catalogo/iconos.js')]);
+  const casos = [...Object.keys(m.ACCIONES).map(a => [a, 'entero']), ['explicar', 'medio'], ['pensar', 'medio']];
+  for (const [id, personaje] of Object.entries(m.PERSONAJES)) for (const [accion, plano] of casos) {
+    const { x, y, radio } = sitioIcono({ cuerpo: personaje.cuerpo, accion, plano });
+    let minimo = Infinity;
+    for (let t = 0; t < 8; t += 0.2) {
+      const partes = m.dibujar({ personaje, vestuario: m.VESTUARIOS.oficina, accion: m.ACCIONES[accion], expresion: m.EXPRESIONES.neutral, t });
+      for (const [clase, d] of partes) {
+        // The floor shadow does not count; shading lies inside the silhouettes; hidden pieces are drawn at the origin
+        if (!['contacto', 'sombra', 'brillo'].includes(clase)) recorrer(d, (px, py) => { if (px >= 5) minimo = Math.min(minimo, Math.hypot(px - x, py - y)); });
+      }
+    }
+    assert.ok(minimo > radio + 1, `${id} ${accion} ${plano}: ${(minimo - radio).toFixed(1)}`);
   }
 });

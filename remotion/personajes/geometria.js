@@ -5,6 +5,8 @@ export const REF = { torso: 34, pierna: 24, brazo: 17 };
 /** Ankle height when the sole rests on the floor, and the floor itself. */
 export const TOBILLO = 112;
 export const SUELO = 115.6;
+/** Top of the head of a standing character, in scene units. */
+export const coronilla = ({ pierna, torso, cabeza }) => TOBILLO - (REF.pierna * 2 - 1) * pierna - REF.torso * torso - 4.6 - 16 * cabeza;
 
 export const lerp = (a, b, k) => a + (b - a) * k;
 export const lerpPt = (a, b, k) => [lerp(a[0], b[0], k), lerp(a[1], b[1], k)];
