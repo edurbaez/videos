@@ -243,14 +243,13 @@
       <div class="field">
         <label for="api-imagen">API de imagen</label>
         <select id="api-imagen" onchange="actualizarUI()">
+          <option value="google" selected>Google Gemini Image (económico)</option>
           <option value="openai">OpenAI</option>
-          <option value="google">Google Gemini Image</option>
         </select>
       </div>
       <div class="field" id="field-modelo">
         <label for="modelo-imagen">Modelo</label>
         <select id="modelo-imagen">
-          <option value="gpt-image-1-mini">gpt-image-1-mini</option>
           <option value="gpt-image-2">gpt-image-2</option>
         </select>
       </div>

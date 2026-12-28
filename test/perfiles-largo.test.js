@@ -331,6 +331,25 @@ test('generarMetadatosLargo uses the profile YouTube prompts', async () => {
   for (const p of prompts) assert.ok(!/\{\{\w+\}\}/.test(p));
 });
 
+test('motivacion: title and thumbnail see the whole script; the thumbnail answer is validated', async () => {
+  const perfil = cargarPerfilLargo('motivacion');
+  const guion = `${'x '.repeat(400)}FINAL_DEL_GUION`;
+  llamadas.length = 0;
+  responder = () => 'ok';
+  await yt.generarMetadatosLargo('t', guion, perfil);
+  assert.ok(llamadas.every(l => l.body.messages[0].content.includes('FINAL_DEL_GUION')));
+
+  const escenas = [{ n: 3, prompt: 'una' }, { n: 7, prompt: 'dos' }];
+  const pedir = async r => { responder = () => JSON.stringify(r); return yt.elegirPortada('T', guion, escenas, perfil); };
+  assert.deepEqual(await pedir({ texto: '«Empieza  cansado»', escena: 7 }), { texto: 'Empieza cansado', escena: 7 });
+  assert.deepEqual(await pedir({ texto: 'uno dos tres cuatro cinco', escena: 99 }), { texto: null, escena: null });
+  const prompt = llamadas.at(-1).body.messages[0].content;
+  assert.match(prompt, /7\. dos/);
+  assert.ok(!/\{\{\w+\}\}/.test(prompt));
+  assert.equal(cargarPerfilLargo('idiomas').prompts.youtubeMiniatura, undefined);
+  assert.equal(await yt.elegirPortada('T', guion, escenas, cargarPerfilLargo('idiomas')), null);
+});
+
 // ── Music per profile ──────────────────────────────────────────────────────
 
 test('elegirMusicaPerfil: profile folder first, then assets/musica, false when disabled', (t) => {
@@ -359,7 +378,7 @@ test('construirParams idiomas: same defaults as the historical route', () => {
   assert.deepEqual({ ...p, id: undefined }, {
     id: undefined, nicho: 'idiomas', tema: 'Dativ', idioma: 'de', nivel: 'B1', formato: 'monologo', genero: 'masculino',
     tts: 'google', modo: 'video', palabras: '', minutos: 10, segundosPorImagen: pipeline.LIMITES.segundosPorImagen,
-    apiImagen: 'openai', modeloImagen: p.modeloImagen,
+    apiImagen: 'google', modeloImagen: 'gemini-2.5-flash-image',
     youtube: { subirYoutube: false, canalYoutube: null, privacidadYoutube: 'private', publicarYoutubeEn: null },
   });
   const q = pipeline.construirParams({

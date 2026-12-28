@@ -1,6 +1,9 @@
 Generate 12 YouTube tags for a long-form Spanish motivational video ({{nombre_nicho}}).
 Topic: {{tema}}
-Script excerpt: "{{extracto}}..."
+Full script:
+"""
+{{guion}}
+"""
 
 Rules:
 - Tags in Spanish.

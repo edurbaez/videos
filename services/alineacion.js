@@ -2,6 +2,7 @@ const axios = require('axios');
 const fs = require('fs');
 const FormData = require('form-data');
 const { ts } = require('../utils/log');
+const { registrarCoste } = require('./costes');
 
 const LIMITE_WHISPER_BYTES = 25 * 1024 * 1024;
 const SIMILITUD_MATCH = 0.75;
@@ -33,6 +34,13 @@ async function transcribirPalabras(rutaAudio, idioma = 'es') {
     throw new Error(`Whisper HTTP ${err.response?.status}: ${detalle}`);
   }
   const palabras = resp.data?.words;
+  const duracion = Number(resp.data?.duration) || (Array.isArray(palabras) && palabras.length ? Number(palabras[palabras.length - 1].end) : 0);
+  registrarCoste({
+    servicio: 'whisper', modelo: 'whisper-1',
+    // FLAC/WAV size is not a reliable duration proxy, so the fallback is a coarse ~1 MB/min guess
+    unidades: duracion ? { segundos: duracion } : { segundos: tamano / (1024 * 1024) * 60, estimado: true },
+    detalle: 'alineacion',
+  });
   if (!Array.isArray(palabras)) throw new Error('Whisper no devolvió palabras');
   return palabras;
 }

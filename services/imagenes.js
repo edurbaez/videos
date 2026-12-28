@@ -10,6 +10,7 @@ const TIMEOUT_IMAGEN_MS = 180_000;
 const { rutaImagen, urlImagen, DIR_IMAGENES } = require('../utils/archivos');
 const { ts } = require('../utils/log');
 const { chat } = require('./openai');
+const { registrarCoste } = require('./costes');
 const { obtenerAccessToken } = require('./googleAuth');
 const { ESTILOS_ES, ESTILOS_EN, ESCENARIOS_EN } = require('../utils/estilos');
 const { generarStoryboard } = require('./storyboard');
@@ -61,6 +62,32 @@ async function generarPromptVisual(guion, n, total, estilo = 'cinematico', escen
   return chat({ model: 'gpt-4o-mini', prompt: content, temperature: 0.9 });
 }
 
+/** The provider no longer serves the model: every other request of the job would fail the same way. */
+class ErrorModeloImagen extends Error {
+  constructor(proveedor, modelo, detalle) {
+    super(`El modelo de imagen "${modelo}" no está disponible en ${proveedor}: ${detalle}`);
+    this.code = 'MODELO_IMAGEN';
+  }
+}
+
+function esModeloInexistente(status, error) {
+  if (status === 404) return true;
+  return error?.code === 'model_not_found'
+    || (error?.param === 'model' && error?.code === 'invalid_value')
+    || /model\b.*does not exist/i.test(error?.message || '');
+}
+
+function errorDeApi(proveedor, modelo, err) {
+  const status = err.response?.status;
+  const datos = err.response?.data;
+  if (status && esModeloInexistente(status, datos?.error)) {
+    return new ErrorModeloImagen(proveedor, modelo, String(datos?.error?.message || `HTTP ${status}`).slice(0, 300));
+  }
+  // Connection failures (AggregateError) come with an empty message; the code is the only clue
+  const detalle = datos ? JSON.stringify(datos) : (err.message || err.code || 'error de red');
+  return new Error(`${proveedor} (${modelo}) HTTP ${status}: ${detalle}`);
+}
+
 /**
  * Llama a OpenAI Images con modelo configurable (ver MODELOS_OPENAI en middleware/seguridad.js).
  * Size portrait 9:16 → 1024x1536 (gpt-image no soporta 1024x1792 de DALL-E 3)
@@ -94,11 +121,11 @@ async function llamarOpenAIImagen(promptVisual, modelo = MODELO_IMAGEN_OPENAI_DE
       }
     );
   } catch (err) {
-    const detalle = err.response?.data ? JSON.stringify(err.response.data) : err.message;
-    throw new Error(`OpenAI (${modelo}) HTTP ${err.response?.status}: ${detalle}`);
+    throw errorDeApi('OpenAI', modelo, err);
   }
   const b64 = resp.data.data[0]?.b64_json;
   if (!b64) throw new Error('OpenAI no devolvió imagen en la respuesta.');
+  registrarCoste({ servicio: 'imagen', modelo, unidades: { imagenes: 1, calidad: quality, tamano: size }, detalle: 'generations' });
   console.log(`[OpenAI Imagen] ${modelo} (${quality}) generada correctamente.`);
   return Buffer.from(b64, 'base64');
 }
@@ -143,12 +170,12 @@ async function llamarOpenAIImagenEdits(promptVisual, refImagePath, modelo = MODE
       }
     );
   } catch (err) {
-    const detalle = err.response?.data ? JSON.stringify(err.response.data) : err.message;
-    throw new Error(`OpenAI Edits (${modelo}) HTTP ${err.response?.status}: ${detalle}`);
+    throw errorDeApi('OpenAI Edits', modelo, err);
   }
 
   const b64 = resp.data.data[0]?.b64_json;
   if (!b64) throw new Error('OpenAI Edits no devolvió imagen en la respuesta.');
+  registrarCoste({ servicio: 'imagen', modelo, unidades: { imagenes: 1, calidad: quality, tamano: '1024x1536' }, detalle: 'edits' });
   console.log(`[OpenAI Edits] ${modelo} (${quality}) con referencia generada correctamente.`);
   return Buffer.from(b64, 'base64');
 }
@@ -192,8 +219,7 @@ async function llamarGoogleImagen(promptVisual, modelo = MODELO_IMAGEN_GOOGLE_DE
       }
     );
   } catch (err) {
-    const detalle = err.response?.data ? JSON.stringify(err.response.data) : err.message;
-    throw new Error(`Google Vertex (${modelo}) HTTP ${err.response?.status}: ${detalle}`);
+    throw errorDeApi('Google Vertex', modelo, err);
   }
 
   const candidato = resp.data.candidates?.[0];
@@ -205,6 +231,7 @@ async function llamarGoogleImagen(promptVisual, modelo = MODELO_IMAGEN_GOOGLE_DE
     console.warn(`[Google ${modelo}] ${razon}. Respuesta: ${JSON.stringify(resp.data).slice(0, 200)}`);
     throw new Error(`Google ${modelo}: ${razon}`);
   }
+  registrarCoste({ servicio: 'imagen', modelo, unidades: { imagenes: 1 }, detalle: `google ${aspectRatio}` });
   return Buffer.from(parte.inlineData.data, 'base64');
 }
 
@@ -241,6 +268,7 @@ async function generarImagenesDirectas(prompt, cantidad, id, modelo, api, onCada
         guardada = true;
         break;
       } catch (err) {
+        if (err.code === 'MODELO_IMAGEN') throw err;
         console.warn(`[${ts()}] Imagen ${n}/${cantidad}: intento ${intento} falló — ${err.message}`);
       }
     }
@@ -391,6 +419,7 @@ async function generarImagenes({
         agregarAGaleria({ id, numero: n, ruta, urlPublica: urlImagen(id, n), prompt: promptVisual });
         return true;
       } catch (err) {
+        if (err.code === 'MODELO_IMAGEN') throw err;
         ultimoError = err.message;
         const es429 = err.message.includes('429') || err.message.includes('RESOURCE_EXHAUSTED');
         const pausa = es429 ? PAUSA_REINTENTO_429_MS : PAUSA_REINTENTO_MS;
@@ -499,6 +528,7 @@ async function generarImagenesSecuencial({
         guardada = true;
         break;
       } catch (err) {
+        if (err.code === 'MODELO_IMAGEN') throw err;
         console.warn(`[${ts()}] Imagen ${n}/${cantidad}: intento ${intento} falló — ${err.message}`);
       }
     }

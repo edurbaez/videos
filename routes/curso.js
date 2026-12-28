@@ -1,55 +1,73 @@
 const express = require('express');
-const { v4: uuidv4 } = require('uuid');
 const seg = require('../middleware/seguridad');
 const { crearCanal } = require('../lib/sse');
 const { resolverOpcionesYoutube } = require('../lib/opcionesYoutube');
-const { IDIOMAS_CURSO, IDIOMA_CURSO_DEFAULT, NIVELES, NIVEL_DEFAULT } = require('../utils/constantes');
 const pipelineCurso = require('../pipelines/curso');
+const { presupuestoDisponible } = require('../lib/entrega');
 
 const router = express.Router();
 const canal = crearCanal('curso');
 
-const textoOpcional = (valor, max) => (valor ? String(valor).trim().slice(0, max) : null);
+// A resumed job gets a fresh SSE buffer under a new key: the old buffer ends with 'pipeline_error'/'finalizado'
+// (it would be replayed to the new EventSource) and its 10-minute expiry would also drop the new events.
+const sesionesSse = new Map(); // job id -> current SSE buffer key
+let contadorSesiones = 0;
+const claveSse = id => sesionesSse.get(id) || id;
+function nuevaSesionSse(id) {
+  const clave = `${id}#${++contadorSesiones}`;
+  sesionesSse.set(id, clave);
+  return canal.emisor(clave);
+}
 
 router.get('/curso/archivos', (req, res) => res.json(pipelineCurso.listarArchivos()));
 
-router.get('/curso/progreso/:id', canal.ruta);
+router.get('/curso/reanudables', (req, res) => res.json(pipelineCurso.listarReanudables()));
+
+router.get('/curso/progreso/:id', (req, res) => {
+  req.params.id = claveSse(req.params.id);
+  canal.ruta(req, res);
+});
 
 router.post('/curso/generar', seg.limitarGenerar, (req, res) => {
-  const modo = req.body.modo === 'video' ? 'video' : 'audio';
-  const apiImagen = ['openai', 'google'].includes(req.body.apiImagen) ? req.body.apiImagen : 'openai';
-  const modeloPedido = seg.normalizarModeloImagen(req.body.modeloImagen);
-
-  let youtube;
+  const body = req.body || {};
+  let params;
   try {
-    youtube = resolverOpcionesYoutube(req.body, modo);
+    const youtube = resolverOpcionesYoutube(body, body.modo === 'video' ? 'video' : 'audio');
+    params = pipelineCurso.construirParams({ ...body, id: undefined }, youtube);
   } catch (e) {
     return res.status(400).json({ error: e.message });
   }
-
-  const tema = seg.sanitizarTema(req.body.tema);
-  if (!tema) return res.status(400).json({ error: 'El campo "tema" es obligatorio.' });
-
-  const params = {
-    id: 'curso-' + uuidv4(),
-    tema,
-    idioma:   IDIOMAS_CURSO.includes(req.body.idioma) ? req.body.idioma : IDIOMA_CURSO_DEFAULT,
-    genero:   req.body.genero === 'femenino' ? 'femenino' : 'masculino',
-    nivel:    NIVELES.includes(req.body.nivel) ? req.body.nivel : NIVEL_DEFAULT,
-    palabras: textoOpcional(req.body.palabras, 300) || '',
-    modo,
-    cantidadImagenes: seg.validarCantidad(req.body.cantidadImagenes ?? 3, 5),
-    apiImagen,
-    modeloImagen: apiImagen === 'google'
-      ? seg.MODELO_IMAGEN_GOOGLE_DEFAULT
-      : (seg.MODELOS_OPENAI.has(modeloPedido) ? modeloPedido : seg.MODELO_IMAGEN_OPENAI_ECONOMICO),
-    promptPersonalizado: textoOpcional(req.body.promptPersonalizado, 3000),
-    promptHumanizacion:  textoOpcional(req.body.promptHumanizacion, 3000),
-    youtube,
-  };
+  if (!presupuestoDisponible(res)) return;
 
   res.json({ id: params.id });
   pipelineCurso.ejecutar(params, canal.emisor(params.id)).catch(() => {});
+});
+
+router.post('/curso/reanudar/:id', seg.limitarGenerar, (req, res) => {
+  const { id } = req.params;
+  if (!pipelineCurso.esIdValido(id)) return res.status(400).json({ error: 'Id inválido.' });
+  const estado = pipelineCurso.cargarEstado(id);
+  if (!estado) return res.status(404).json({ error: 'No hay un estado reanudable para ese curso.' });
+
+  let youtube;
+  if (req.body && req.body.subirYoutube !== undefined) {
+    try {
+      youtube = resolverOpcionesYoutube(req.body, estado.params.modo === 'video' ? 'video' : 'audio');
+    } catch (e) {
+      return res.status(400).json({ error: e.message });
+    }
+  }
+
+  let prep;
+  try {
+    prep = pipelineCurso.prepararReanudacion(id, { youtube, estado });
+  } catch (e) {
+    return res.status(e.codigo || 500).json({ error: e.message });
+  }
+  if (!presupuestoDisponible(res)) return;
+
+  res.json({ id, etapaPendiente: prep.etapaPendiente });
+  pipelineCurso.ejecutar(prep.params, nuevaSesionSse(id), { estado: prep.estado }).catch(() => {});
 });
 
 module.exports = router;

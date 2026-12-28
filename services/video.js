@@ -4,6 +4,7 @@ const os = require('os');
 const { spawn } = require('child_process');
 const { ts } = require('../utils/log');
 const { ejecutarConLimite } = require('../utils/concurrencia');
+const { obtenerPlataforma, validarPlataformas } = require('../utils/plataformas');
 
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const FFPROBE = FFMPEG.replace('ffmpeg.exe', 'ffprobe.exe').replace(/ffmpeg$/, 'ffprobe');
@@ -88,65 +89,73 @@ function escaparRutaSRT(ruta) {
   return ruta.replace(/\\/g, '/');
 }
 
-/**
- * Arma el video final vertical (1080x1920) para YouTube Shorts.
- *
- * Flujo:
- *  1. Obtiene la duración del audio
- *  2. Calcula cuánto tiempo mostrar cada imagen
- *  3. Construye un filtergraph que:
- *     - Escala cada imagen a 1080x1920 con padding negro (letterbox/pillarbox)
- *     - Aplica transiciones xfade:fade entre cada par de imágenes
- *     - (Opcional) Quema subtítulos .srt sobre el video con libass
- *  4. Mezcla el video resultante con el audio
- *  5. Exporta como H.264 + AAC, listo para subir a YouTube Shorts
- *
- * @param {string}   rutaAudio     - Ruta al MP3 del audio
- * @param {string[]} rutasImagenes - Array de rutas absolutas de las imágenes
- * @param {string}   rutaDestino   - Ruta donde guardar el MP4 final
- * @param {string}   [rutaSRT]     - Ruta al archivo .srt (opcional); si se provee, los subtítulos se queman en el video
- * @returns {string} - Ruta del video generado
- */
-async function generarVideo(rutaAudio, rutasImagenes, rutaDestino, rutaSRT = null) {
-  const n = rutasImagenes.length;
-  const FADE_DURATION = 0.5;
+// libass renders SRT on a 384x288 script canvas: style margins are in those units, not video pixels
+const PLAY_RES_X_SRT = 384;
+const PLAY_RES_Y_SRT = 288;
+const MARGEN_V_MIN_SRT = 80;
+const HOLGURA_SAFE_ZONE = 100;
+const FADE_DURATION = 0.5;
 
-  console.log(`[${ts()}] Video: obteniendo duración del audio...`);
-  const duracionTotal = await obtenerDuracionAudio(rutaAudio);
-  console.log(`[${ts()}] Video: duración del audio = ${duracionTotal.toFixed(2)}s`);
+/** force_style for burned SRT subtitles, keeping them out of the platform's UI overlays. */
+function estiloSubtitulosShort(plataforma) {
+  const p = obtenerPlataforma(plataforma);
+  const marginV = Math.max(MARGEN_V_MIN_SRT, Math.ceil((p.safeZone.bottom + HOLGURA_SAFE_ZONE) * PLAY_RES_Y_SRT / p.alto));
+  let estilo = 'FontName=Arial,FontSize=22,Bold=1,' +
+    'PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2,Shadow=1,' +
+    `Alignment=2,MarginV=${marginV}`;
+  if (p.subtitulosLaterales) {
+    const aX = px => Math.ceil(px * PLAY_RES_X_SRT / p.ancho);
+    estilo += `,MarginL=${aX(p.safeZone.left)},MarginR=${aX(p.safeZone.right)}`;
+  }
+  return estilo;
+}
+
+/** Output encoding args (video, audio, fps) of a platform profile. */
+function argsCodificacion(plataforma) {
+  const p = obtenerPlataforma(plataforma);
+  const args = ['-c:v', p.video.codec, '-preset', p.video.preset, '-crf', String(p.video.crf)];
+  if (p.video.maxrate) args.push('-maxrate', p.video.maxrate, '-bufsize', p.video.bufsize);
+  args.push('-c:a', p.audio.codec, '-b:a', p.audio.bitrate);
+  if (p.audio.sampleRate) args.push('-ar', String(p.audio.sampleRate));
+  args.push('-pix_fmt', 'yuv420p');
+  if (p.fps) args.push('-r', String(p.fps));
+  return args;
+}
+
+/**
+ * Pure: FFmpeg args for a vertical short (looped images with xfade + audio + optional SRT).
+ * @returns {{ args: string[], tiempoPorImagen: number, slots: number }}
+ */
+function construirArgsShort({ rutaAudio, rutasImagenes, rutaDestino, rutaSRT = null, duracionTotal, plataforma }) {
+  const p = obtenerPlataforma(plataforma);
+  const n = rutasImagenes.length;
 
   // Tiempo base por imagen (suficiente para los fades)
   const tiempoPorImagen = Math.max(duracionTotal / n, FADE_DURATION * 2 + 1);
 
-  // Calcular cuántos slots se necesitan para que el video cubra todo el audio.
   // Duración total con k slots = k * tiempoPorImagen - (k-1) * FADE_DURATION
   // Despejando k: k >= (duracionTotal - FADE_DURATION) / (tiempoPorImagen - FADE_DURATION)
   const slots = Math.max(n, Math.ceil((duracionTotal - FADE_DURATION) / (tiempoPorImagen - FADE_DURATION)));
-  console.log(`[${ts()}] Video: tiempo/imagen = ${tiempoPorImagen.toFixed(2)}s, slots = ${slots} (${Math.ceil(slots / n)} ciclo(s) de ${n} imagen(es))`);
 
-  // Construir array en bucle: las imágenes se repiten cíclicamente
+  // Las imágenes se repiten cíclicamente
   const imagenesLoop = Array.from({ length: slots }, (_, i) => rutasImagenes[i % n]);
 
-  // ── Construir argumentos FFmpeg ────────────────────────────────────────────
   const args = [];
-
   for (const ruta of imagenesLoop) {
     args.push('-loop', '1', '-t', tiempoPorImagen.toFixed(3), '-i', ruta);
   }
   args.push('-i', rutaAudio);
 
-  // ── Filtergraph ────────────────────────────────────────────────────────────
   const filterParts = [];
   for (let i = 0; i < slots; i++) {
     filterParts.push(
-      `[${i}:v]scale=1080:1920:force_original_aspect_ratio=decrease,` +
-      `pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1[v${i}]`
+      `[${i}:v]scale=${p.ancho}:${p.alto}:force_original_aspect_ratio=decrease,` +
+      `pad=${p.ancho}:${p.alto}:(ow-iw)/2:(oh-ih)/2:black,setsar=1[v${i}]`
     );
   }
 
   let lastLabel = 'v0';
   let offset = tiempoPorImagen - FADE_DURATION;
-
   for (let i = 1; i < slots; i++) {
     const outLabel = i === slots - 1 ? 'vout' : `xf${i}`;
     filterParts.push(
@@ -160,41 +169,108 @@ async function generarVideo(rutaAudio, rutasImagenes, rutaDestino, rutaSRT = nul
     filterParts.push(`[v0]null[vout]`);
   }
 
-  // Quemar subtítulos si se proporcionó un archivo SRT
   const mapaVideo = rutaSRT ? '[vfinal]' : '[vout]';
   if (rutaSRT) {
-    const srtEscapado = escaparRutaSRT(rutaSRT);
-    filterParts.push(
-      `[vout]subtitles=filename='${srtEscapado}':force_style='FontName=Arial,FontSize=22,Bold=1,` +
-      `PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2,Shadow=1,` +
-      `Alignment=2,MarginV=80'[vfinal]`
-    );
+    filterParts.push(`[vout]subtitles=filename='${escaparRutaSRT(rutaSRT)}':force_style='${estiloSubtitulosShort(p)}'[vfinal]`);
   }
 
-  const filtergraph = filterParts.join(';');
-  const audioInput = slots;
-
   args.push(
-    '-filter_complex', filtergraph,
+    '-filter_complex', filterParts.join(';'),
     '-map', mapaVideo,
-    '-map', `${audioInput}:a`,
-    '-c:v', 'libx264',
-    '-preset', 'fast',
-    '-crf', '23',
-    '-c:a', 'aac',
-    '-b:a', '192k',
-    '-pix_fmt', 'yuv420p',
+    '-map', `${slots}:a`,
+    ...argsCodificacion(p),
     '-shortest',
     '-movflags', '+faststart',
     '-y',
     rutaDestino,
   );
 
-  console.log(`[${ts()}] Video: iniciando renderizado...`);
+  return { args, tiempoPorImagen, slots };
+}
+
+function verificarDuracionPlataforma(duracion, plataforma) {
+  const p = obtenerPlataforma(plataforma);
+  if (duracion > p.duracionMax) {
+    const e = new Error(`La duración (${duracion.toFixed(1)}s) supera el máximo de ${p.nombre} (${p.duracionMax}s).`);
+    e.status = 400;
+    throw e;
+  }
+}
+
+/**
+ * Arma el video final vertical (1080x1920): imágenes con xfade:fade, subtítulos .srt
+ * opcionales quemados con libass y audio, en H.264 + AAC.
+ *
+ * @param {string}   rutaAudio     - Ruta al MP3 del audio
+ * @param {string[]} rutasImagenes - Array de rutas absolutas de las imágenes
+ * @param {string}   rutaDestino   - Ruta donde guardar el MP4 final
+ * @param {string}   [rutaSRT]     - Ruta al archivo .srt (opcional)
+ * @param {object}   [opciones]
+ * @param {string|object} [opciones.plataforma] - id o perfil de utils/plataformas.js (default youtube_shorts).
+ *   Si se indica, falla antes de renderizar cuando el audio supera su duracionMax.
+ * @returns {string} - Ruta del video generado
+ */
+async function generarVideo(rutaAudio, rutasImagenes, rutaDestino, rutaSRT = null, { plataforma } = {}) {
+  console.log(`[${ts()}] Video: obteniendo duración del audio...`);
+  const duracionTotal = await obtenerDuracionAudio(rutaAudio);
+  console.log(`[${ts()}] Video: duración del audio = ${duracionTotal.toFixed(2)}s`);
+
+  // Without an explicit platform the legacy behavior (no limit) is kept
+  if (plataforma) verificarDuracionPlataforma(duracionTotal, plataforma);
+
+  const n = rutasImagenes.length;
+  const { args, tiempoPorImagen, slots } = construirArgsShort({ rutaAudio, rutasImagenes, rutaDestino, rutaSRT, duracionTotal, plataforma });
+  console.log(`[${ts()}] Video: tiempo/imagen = ${tiempoPorImagen.toFixed(2)}s, slots = ${slots} (${Math.ceil(slots / n)} ciclo(s) de ${n} imagen(es))`);
+
+  console.log(`[${ts()}] Video: iniciando renderizado (${obtenerPlataforma(plataforma).nombre})...`);
   await ejecutarFFmpeg(args);
   console.log(`[${ts()}] Video: video guardado en ${rutaDestino}`);
 
   return rutaDestino;
+}
+
+const especificacion = p => JSON.stringify([p.ancho, p.alto, p.fps, p.video, p.audio]);
+
+/**
+ * Pure: args to adapt an already rendered short from `origen` to `destino`.
+ * Same encoding specs → stream copy + faststart; otherwise re-encode with the target profile.
+ * Burned subtitles keep the origin's position; render with generarVideo for per-platform subtitles.
+ */
+function argsExportarPlataforma(entrada, salida, destino, origen) {
+  const pd = obtenerPlataforma(destino);
+  const po = obtenerPlataforma(origen);
+  const base = ['-i', entrada, '-map', '0:v:0', '-map', '0:a:0?'];
+  if (especificacion(pd) === especificacion(po)) {
+    return [...base, '-c', 'copy', '-movflags', '+faststart', '-y', salida];
+  }
+  return [
+    ...base,
+    '-vf', `scale=${pd.ancho}:${pd.alto}:force_original_aspect_ratio=decrease,pad=${pd.ancho}:${pd.alto}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`,
+    ...argsCodificacion(pd),
+    '-movflags', '+faststart',
+    '-y',
+    salida,
+  ];
+}
+
+/**
+ * Exporta un short ya renderizado para otra plataforma (copia de streams si las specs coinciden).
+ * @param {string} rutaVideoBase
+ * @param {string} plataformaId - id de destino (validado contra la whitelist)
+ * @param {string} rutaSalida
+ * @param {{ origen?: string }} [opciones] - plataforma con la que se renderizó la base (default youtube_shorts)
+ * @returns {Promise<string>} rutaSalida
+ */
+async function exportarPlataforma(rutaVideoBase, plataformaId, rutaSalida, { origen } = {}) {
+  validarPlataformas([plataformaId]);
+  if (path.resolve(rutaVideoBase) === path.resolve(rutaSalida)) {
+    throw new Error('La ruta de salida debe ser distinta del video base.');
+  }
+  const duracion = await obtenerDuracionAudio(rutaVideoBase);
+  verificarDuracionPlataforma(duracion, plataformaId);
+  console.log(`[${ts()}] Video: exportando para ${obtenerPlataforma(plataformaId).nombre}...`);
+  await ejecutarFFmpeg(argsExportarPlataforma(rutaVideoBase, rutaSalida, plataformaId, origen));
+  return rutaSalida;
 }
 
 // ── Video por escenas (largo / curso) ─────────────────────────────────────────
@@ -475,6 +551,7 @@ async function generarVideoEscenas(rutaAudio, escenas, rutaDestino, { rutaAss = 
 
 module.exports = {
   generarVideo, generarVideoEscenas, obtenerDuracionAudio, ejecutarFFmpeg,
+  construirArgsShort, estiloSubtitulosShort, argsCodificacion, argsExportarPlataforma, exportarPlataforma,
   planificarEscenas, filtroSegmento, filtroAudio, loudnormLineal, elegirMusica, elegirMusicaPerfil, movimientoKenBurns, expresionesKenBurns,
   renderizarAudioEscenas, unirVideoAudio,
 };

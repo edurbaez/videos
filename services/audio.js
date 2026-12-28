@@ -3,6 +3,7 @@ const fs = require('fs');
 const { obtenerAccessToken } = require('./googleAuth');
 const { ts } = require('../utils/log');
 const { LANG_NAMES } = require('../utils/constantes');
+const { registrarCoste, modeloTtsGoogle } = require('./costes');
 
 // Voces Google TTS disponibles por idioma y genero
 const VOCES_GOOGLE = {
@@ -109,6 +110,7 @@ async function generarAudioGoogle(texto, rutaDestino, genero, idioma = 'es', voz
     throw new Error(`Google TTS HTTP ${err.response?.status}: ${detalle}`);
   }
 
+  registrarCoste({ servicio: 'tts', modelo: modeloTtsGoogle(nombreVoz), unidades: { caracteres: textoTruncado.length }, detalle: nombreVoz });
   const buffer = Buffer.from(resp.data.audioContent, 'base64');
   fs.writeFileSync(rutaDestino, buffer);
 
@@ -148,6 +150,7 @@ async function generarAudioOpenAI(texto, rutaDestino, genero, vozEspecifica, idi
     throw new Error(`OpenAI TTS HTTP ${err.response?.status}: ${detalle}`);
   }
 
+  registrarCoste({ servicio: 'tts', modelo: cuerpo.model, unidades: { caracteres: texto.length }, detalle: voz });
   fs.writeFileSync(rutaDestino, Buffer.from(resp.data));
 
   console.log(`[${ts()}] Audio: MP3 guardado en ${rutaDestino}`);

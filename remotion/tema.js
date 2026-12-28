@@ -37,12 +37,13 @@ export const TEMAS = {
       suave: '#D9CBB5',
       acento: '#F5B841',
       calido: '#FF9F43',
-      introFondo: 'linear-gradient(135deg, rgba(10,8,6,0.95) 0%, rgba(10,8,6,0.8) 100%)',
     },
     transicion: 1.4,
     zoom: 0.08,
-    // Uniform darkening + vignette so big white type always reads on top of any image
-    velo: 'radial-gradient(ellipse at center, rgba(0,0,0,0.18) 0%, rgba(0,0,0,0.42) 62%, rgba(0,0,0,0.78) 100%), linear-gradient(180deg, rgba(0,0,0,0) 55%, rgba(0,0,0,0.55) 100%)',
+    intro: 'gancho',
+    // Light vignette: the images are already low-key and full-screen cards bring their own dimming.
+    // Only the subtitle area is darkened on purpose.
+    velo: 'radial-gradient(ellipse at center, rgba(0,0,0,0) 0%, rgba(0,0,0,0.08) 62%, rgba(0,0,0,0.36) 100%), linear-gradient(180deg, rgba(0,0,0,0) 62%, rgba(0,0,0,0.6) 100%)',
     subtitulos: { fontSize: 64, fontWeight: 700, bottom: 70, maxWidth: 1500, caja: false },
   },
 };

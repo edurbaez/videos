@@ -40,6 +40,7 @@ app.use(require('./routes/scheduler'));
 // In production (NODE_ENV=production) a generic message avoids leaking internal paths, tokens or stack traces
 app.use((err, req, res, _next) => {
   console.error('[ERROR GLOBAL]', err.message);
+  if (err.code === 'PRESUPUESTO') return res.status(402).json({ error: err.message, codigo: 'PRESUPUESTO' });
   res.status(err.status || 500).json({ error: seg.mensajeError(err) });
 });
 

@@ -113,6 +113,21 @@ const TituloIntro = ({ titulo, subtitulo, intro, t, fps, C }) => {
   );
 };
 
+/** Opening that keeps the first image (and the spoken hook) in full view: title in the top-left corner only. */
+const TituloGancho = ({ titulo, intro, t, fps, C }) => {
+  if (t >= intro.fin) return null;
+  const { entrada, opacidad } = envolvente(t, 0, intro.fin, fps, 0.6);
+  const largo = titulo.length;
+  return (
+    <AbsoluteFill style={{ opacity: opacidad, background: 'linear-gradient(160deg, rgba(10,8,6,0.72) 0%, rgba(10,8,6,0.35) 34%, rgba(10,8,6,0) 58%)', fontFamily: FUENTE }}>
+      <div style={{ position: 'absolute', left: MARGEN, top: 88, maxWidth: 1180, transform: `translateX(${(1 - entrada) * -40}px)` }}>
+        <div style={{ width: 120 * entrada, height: 8, borderRadius: 4, background: C.acento, marginBottom: 26 }} />
+        <div style={{ fontSize: largo > 60 ? 64 : largo > 34 ? 78 : 96, fontWeight: 900, lineHeight: 1.08, letterSpacing: -1.5, color: C.texto, textShadow: '0 3px 18px rgba(0,0,0,0.75)' }}>{titulo}</div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
 const TituloCapitulo = ({ capitulos, etiqueta, t, fps, C }) => {
   const c = capitulos.slice(1).find(x => !x.oculto && t >= x.inicio && t < x.inicio + 3);
   if (!c) return null;
@@ -155,7 +170,9 @@ export const Largo = (props) => {
       {tarjeta && CENTRADAS.has(tarjeta.tipo) ? <TarjetaCentrada tarjeta={tarjeta} etiquetas={etiquetas} t={t} fps={fps} C={C} /> : null}
       {tarjeta && !CENTRADAS.has(tarjeta.tipo) ? <Tarjeta tarjeta={tarjeta} etiquetas={etiquetas} t={t} fps={fps} C={C} /> : null}
       <TituloCapitulo capitulos={capitulos} etiqueta={etiquetas.capitulo || ''} t={t} fps={fps} C={C} />
-      <TituloIntro titulo={titulo} subtitulo={primer ? `${primer.n} · ${primer.titulo}` : ''} intro={intro} t={t} fps={fps} C={C} />
+      {tema.intro === 'gancho'
+        ? <TituloGancho titulo={titulo} intro={intro} t={t} fps={fps} C={C} />
+        : <TituloIntro titulo={titulo} subtitulo={primer ? `${primer.n} · ${primer.titulo}` : ''} intro={intro} t={t} fps={fps} C={C} />}
       <Subtitulos frases={frases} ocultar={props.ocultarSubtitulos || []} t={t} tema={tema} />
       <Progreso t={t} duracion={duracion} capitulos={capitulos} C={C} />
     </AbsoluteFill>

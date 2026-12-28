@@ -44,6 +44,8 @@ POST /generar  { tema, nicho, editarGuion, ... }   → routes/shorts.js (validac
 
 El progreso se emite al cliente como **Server-Sent Events (SSE)** durante toda la ejecución.
 
+**Antes de publicar** (short: Telegram/YouTube; curso/largo: YouTube) corre el QA del video (`lib/entrega.controlarVideo` → SSE `qa_resultado {ok, modo, errores, avisos}`; en `bloquear` con errores lanza `ErrorQa` (`code 'QA_VIDEO'`) y quita `video` del checkpoint para que el resume re-renderice; en `avisar` entrega y anexa los hallazgos al mensaje de Telegram). Cada `ejecutar` (y las rutas `util`) corre dentro de `ejecutarConCostes`: comprueba presupuesto al empezar (ruta → 402 `codigo: 'PRESUPUESTO'`; pipeline → `pipeline_error` sin dejar checkpoint), emite SSE `costes {totalUsd, porServicio}` antes de `finalizado`/`pipeline_error` y guarda `costeUsd` (acumulado entre reanudaciones) en checkpoint, historial y resultado. Short: `plataformas` (POST /generar) → render principal con el perfil de la 1.ª, etapa `plataformas` que exporta el resto a `video-<id>-<plataforma>.mp4` (SSE `plataformas_listas`), todas a Telegram; YouTube sube la versión `youtube_shorts`.
+
 **Capas:** `server.js` es solo bootstrap (CORS → rate limit → API key → json → static → routers → error handler). `routes/*.js` validan y responden; `pipelines/{short,curso,largo}.js` exportan `ejecutar(params, emit) → Promise<resultado>` (emiten `pipeline_error` y relanzan si fallan; reutilizables desde un scheduler). `lib/sse.js` `crearCanal(nombre, { aliasError })` guarda un buffer de eventos por id y lo reenvía al conectar (respeta `Last-Event-ID`); se borra 10 min después de `finalizado`/`pipeline_error`. Evento de error canónico: `pipeline_error`; alias temporales `error_pipeline` (shorts) y `error` (util) hasta migrar los HTML.
 
 ---
@@ -105,16 +107,18 @@ Prompts compartidos (no por nicho): `prompts/curso/` (guion, humanización, `you
 | `routes/*.js` | `shorts`, `util`, `curso`, `largo`, `youtube`: validación + respuesta |
 | `pipelines/*.js` | `short`, `curso`, `largo`: lógica async `ejecutar(params, emit)`. `largo` guarda checkpoint por etapa en `output/largo/<id>-estado.json` (guion → audio → escenas → imagenes → video → youtube) y `reanudar(id, emit)` salta lo ya hecho (imágenes por escena). Al subir genera `<id>.srt` (de los segmentos alineados) y `<id>-miniatura.jpg`. `lib/opcionesYoutube.ajustarPublicacion` corre `publishAt` por días si ya pasó al terminar el render |
 | `lib/sse.js` | Canal SSE reutilizable con replay |
+| `lib/checkpoint.js` | `crearCheckpoint({ ruta, id, previo, params, dependencias, fijas })` para short/curso: `completa`/`invalidar` (arrastra dependientes salvo las etapas fijas de publicación), `fallo`, `guardar` atómico. Estados en `output/videos/short-<id>-estado.json` y `output/curso/<id>-estado.json` |
+| `lib/entrega.js` | Puerta de QA previa a publicar (`controlarVideo`, `textoQa`), `seguimientoCostes(estado)` y `presupuestoDisponible(res)` (402) para rutas |
 | `lib/opcionesYoutube.js` | `resolverOpcionesYoutube(body, modo)`: canal/privacidad/fecha |
 | `middleware/seguridad.js` | Rate limiting, validación, sanitización, magic bytes |
 | `services/nichos.js` | Loader de nichos (caché por mtime, valida el id) |
 | `services/guion.js` | Genera guion en 2 pasos (borrador con `guion.modelo` del nicho, mejora con GPT-4o) |
 | `services/caption.js` | Genera caption con GPT-4o-mini |
-| `services/imagenes.js` | Genera prompts visuales + llama a gpt-image-2 / gpt-image-1-mini / Google `gemini-2.5-flash-image` (Vertex `generateContent`, `GOOGLE_IMAGEN_LOCATION` default `global`, 9:16 → 768×1344). `generarImagenes(opciones)` y `generarImagenesSecuencial(opciones)` reciben un objeto. Shorts: la 1.ª imagen (referencia automática OpenAI) en serie y el resto en paralelo (3 OpenAI / 2 Google) con limitador por tiempo `MS_ENTRE_IMAGENES` |
+| `services/imagenes.js` | Genera prompts visuales + llama a gpt-image-2 / Google `gemini-2.5-flash-image` (Vertex `generateContent`, `GOOGLE_IMAGEN_LOCATION` default `global`, 9:16 → 768×1344). `generarImagenes(opciones)` y `generarImagenesSecuencial(opciones)` reciben un objeto. Shorts: la 1.ª imagen (referencia automática OpenAI) en serie y el resto en paralelo (3 OpenAI / 2 Google) con limitador por tiempo `MS_ENTRE_IMAGENES` |
 | `services/storyboard.js` | Genera storyboard estructurado por nicho |
 | `services/audio.js` | Síntesis TTS (Google Neural2 o OpenAI) |
 | `services/subtitulos.js` | Genera subtítulos SRT con Whisper (OpenAI) |
-| `services/video.js` | Renderizado FFmpeg: shorts 1080×1920 con xfade (`generarVideo`); largo/curso (`generarVideoEscenas`) con Ken Burns + xfade alineados a `inicio/fin`, render por segmentos ~120 s en paralelo, ASS quemado, música opcional de `assets/musica/` con ducking (`sidechaincompress`) y loudnorm 2 pasadas (-14 LUFS, TP -2). `renderizarAudioEscenas`/`unirVideoAudio` reutilizados por Remotion |
+| `services/video.js` | Renderizado FFmpeg: shorts 1080×1920 con xfade (`generarVideo(..., { plataforma })`, `exportarPlataforma(base, id, salida)` copia o recodifica al perfil); largo/curso (`generarVideoEscenas`) con Ken Burns + xfade alineados a `inicio/fin`, render por segmentos ~120 s en paralelo, ASS quemado, música opcional de `assets/musica/` con ducking (`sidechaincompress`) y loudnorm 2 pasadas (-14 LUFS, TP -2). `renderizarAudioEscenas`/`unirVideoAudio` reutilizados por Remotion |
 | `services/videoRemotion.js` | Render alternativo de largo con Remotion (`LARGO_RENDER=remotion`): bundle cacheado por proceso, imágenes servidas en 127.0.0.1 con token, video mudo + cadena de audio de `video.js`. Si falla, cae a FFmpeg. Fuente en `remotion/` (fuente Inter local) |
 | `services/lineaTiempoLargo.js` | Construye los props de Remotion (pura): subtítulos palabra a palabra, capítulos, texto clave y tarjetas de `visual` (ejemplo/quiz si se pronuncian, tabla al mencionarse o al 35 %, puntos clave al final) sin solaparse |
 | `services/telegram.js` | Envío de archivos y mensajes a Telegram (caption una sola vez: pie del video, o texto aparte si supera 1024) |
@@ -122,15 +126,18 @@ Prompts compartidos (no por nicho): `prompts/curso/` (guion, humanización, `you
 | `services/guionLargo.js` | Guion largo por secciones (esquema + sección a sección) con `OPENAI_MODELO_GUION`, monólogo o diálogo F/M, gancho inicial, ejemplos usados prohibidos en secciones siguientes. Prompts y vars del perfil de largo; cada sección trae `visual` saneado según `perfil.tarjetas`. `chat()` auxiliar (director de arte, curso) usa `OPENAI_MODELO_LARGO_AUX` |
 | `services/audioLargo.js` | TTS troceado (≤4000 bytes; ≤2500 en HD), perfil HD (Chirp 3 HD / `gpt-4o-mini-tts` con `instructions`) salvo `LARGO_TTS_HD=false`, secciones en WAV, capítulos, segmentos por oración con `palabras` alineadas por Whisper, loudnorm (-16 LUFS) y MP3 48 kHz 192k |
 | `services/alineacion.js` | Whisper con timestamps por palabra + alineación difusa monótona con las oraciones del guion (fallback proporcional si confianza < 0.6) |
-| `services/escenasLargo.js` | Agrupa la línea de tiempo en escenas (~N s), director de arte (guía de estilo + prompt/texto por escena, prompts en `prompts/largo/`), imágenes por escena y ASS con texto clave (sin repetir el de las 3 escenas previas; `quitarCitas` elimina fragmentos entrecomillados del prompt de imagen). Horizontal (largo) o vertical (`/curso/generar`, prompts de guion en `prompts/curso/`) |
+| `services/escenasLargo.js` | Agrupa la línea de tiempo en escenas (~N s), director de arte (guía de estilo + prompt/texto por escena, prompts en `prompts/largo/`), imágenes por escena y ASS con texto clave (la guía recibe el guion completo como `{{guion}}` para que el protagonista coincida; `services/bandasNegras.js` recorta el letterbox que a veces dibuja Gemini) (sin repetir el de las 3 escenas previas; `quitarCitas` elimina fragmentos entrecomillados del prompt de imagen). Horizontal (largo) o vertical (`/curso/generar`, prompts de guion en `prompts/curso/`) |
 | `services/openai.js` | `chat({ model, prompt|messages, json, maxTokens, temperature, reasoningEffort, timeout })`: única vía a Chat Completions (timeout 120 s, 300 s en modelos de razonamiento, reintento con backoff ante 429/5xx). En modelos de razonamiento envía `max_completion_tokens` con reserva y omite `temperature` |
 | `services/googleAuth.js` | Singleton de `GoogleAuth` + `obtenerAccessToken()` (TTS e imágenes de Vertex) |
 | `utils/prompts.js` | `renderPrompt()`, `joinHashtags()` y `leerPromptArchivo(carpeta, archivo)` (validado) |
 | `utils/estilos.js` | Mapas de estilos/escenarios (ES → EN) para prompts |
-| `utils/archivos.js` | Rutas y URLs de output (`urlAudio`, `urlImagen`, `urlVideo`, `urlCurso`, `urlDeRuta`), creación de carpetas y `escribirJsonAtomico()` (tmp + rename, reintento EBUSY/EPERM) para JSON de estado |
+| `utils/archivos.js` | Rutas y URLs de output (`urlAudio`, `urlImagen`, `urlVideo`, `rutaVideoPlataforma`/`urlVideoPlataforma`, `urlCurso`, `urlDeRuta`), creación de carpetas y `escribirJsonAtomico()` (tmp + rename, reintento EBUSY/EPERM) para JSON de estado |
 | `utils/constantes.js` | `LANG_NAMES`, idiomas y niveles de curso/largo, `MS_ENTRE_IMAGENES`; reexporta modelos de imagen de `seguridad.js` |
 | `utils/concurrencia.js` | `ejecutarConLimite(tareas, limite)` y `crearLimitadorTiempo(ms)` (espaciado entre peticiones de imagen, compartido por workers y reintentos) |
 | `utils/log.js` | `ts()` para timestamps de log |
+| `utils/plataformas.js` | Perfiles de exportación de shorts (`youtube_shorts`, `instagram_reels`, `tiktok`: resolución, fps, códecs, safe zones, duración máx.); `validarPlataformas(lista)` (máx. 3, error `status 400`), `listarPlataformas()` |
+| `services/qaVideo.js` | `verificarVideo(ruta, esperado)` con ffprobe/ffmpeg (resolución, duración vs audio, cuadros negros/congelados, silencio/saturación, SRT; en una pasada por todo el video: tramos en negro y silencios, y con `esperado.pantallaCompleta` (largo) también barras negras, imagen congelada y brillo, siempre como avisos) → `{ ok, errores, avisos, metricas }`, nunca lanza por checks fallidos; `modoQa()` (`QA_VIDEO`, `QA_VIDEO_ESTRICTO`) |
+| `services/costes.js` | Contabilidad por trabajo con `AsyncLocalStorage` (`ejecutarConCostes`, `registrarCoste` desde openai/imagenes/audio/subtitulos/alineacion), gasto diario en `output/costes.json`, `verificarPresupuesto`/`asegurarPresupuesto` (`ErrorPresupuesto`), `estimarShort`. Tabla de precios `PRECIOS_BASE` (sobrescribible con `COSTES_PRECIOS_JSON`) |
 | `utils/historial.js` | Historial unificado `historial.json` con `tipo: 'short' \| 'curso' \| 'largo'` (sin `tipo` = short; 50 por tipo; escritura atómica). `GET /historial` devuelve shorts por defecto (`?tipo=curso\|largo\|todos`); `/reenviar/:id` solo shorts |
 | `public/js/api.js` | Incluido en todos los HTML: guarda la `API_KEY` en localStorage (la pide con `prompt` ante un 401), la envía en `x-api-key` en `fetch`, como `?apiKey=` en `EventSource` y como cookie `SameSite=Strict` para `/output/*` y `/youtube/auth` |
 | `test/*.test.js` | Tests con `node --test` (sin dependencias): funciones puras, SSE, cola, ideas, tendencias, retención, historial, API key e imágenes/YouTube con axios mockeado |
@@ -139,8 +146,8 @@ Prompts compartidos (no por nicho): `prompts/curso/` (guion, humanización, `you
 | `services/tendencias.js` | Titular reciente de Google News RSS (timeout 10 s, saneado ≤120 chars). Desactivado con `automatizacion.tendencias: false` en el `config.json` del nicho (`salud_*`). `ideas-largo.csv` admite cabecera `nicho,idioma,nivel,tema,prioridad[,canal]` (sin cabecera `nicho` = formato antiguo de idiomas) |
 | `services/retencion.js` | Borra trabajos de `output/` más antiguos que `OUTPUT_RETENCION_DIAS`, agrupados por UUID (todo el trabajo o nada; nunca archivos sueltos en `output/`, dotfiles, `_placeholder-*`, symlinks ni trabajos activos) |
 | `services/cuotaYoutube.js` | Cuota diaria de la YouTube API (`youtube-cuota.json`, día del Pacífico, `YOUTUBE_CUOTA_DIARIA`). `subirVideo` lanza `ErrorCuota` antes de `videos.insert` (1600) si no alcanza; los extras se omiten con aviso |
-| `services/miniatura.js` | `generarMiniatura({ imagenFondo, titulo, rutaDestino, orientacion })`: JPG 1280×720 (o vertical) con FFmpeg, título vía `textfile` (nunca en el filtergraph), <2 MB. Fuente TTF/OTF de `assets/fuentes/` o negrita del sistema (FreeType no lee los WOFF2 de Remotion) |
-| `scheduler.js` | `node-cron` en el mismo proceso. Sin `scheduler-tareas.json`: un short diario como siempre (`SCHEDULER_CRON`; idea + tendencia → `pipelines/short` vía cola; sube `unlisted` si hay canal en el CSV o `youtube.canal` del nicho). Con `scheduler-tareas.json` (ver `.example`, gitignored): varias tareas `short`/`largo` con cron, canal, privacidad, `publicarA: 'HH:MM'` (→ `publishAt` siguiente ocurrencia en `SCHEDULER_TZ`, ≥30 min, DST-safe) y `nichos`; los largos toman tema de `ideas-largo.csv` (`idioma,nivel,tema,prioridad[,canal]`). Shorts sin `publicarA` usan `youtube.publicarA`/`horarios` del nicho si existen. Estado por tarea, recuperación de ejecución perdida, avisos a Telegram. También agenda la retención |
+| `services/miniatura.js` | `generarMiniatura({ imagenFondo, titulo, rutaDestino, orientacion })`: JPG 1280×720 (o vertical) con FFmpeg, título vía `textfile` (nunca en el filtergraph), <2 MB. Con `texto` (≤4 palabras) usa letra mayor a la izquierda; en largo lo elige junto con la escena `yt.elegirPortada` (prompt opcional `youtube-miniatura.txt` del perfil). Fuente TTF/OTF de `assets/fuentes/` o negrita del sistema (FreeType no lee los WOFF2 de Remotion) |
+| `scheduler.js` | `node-cron` en el mismo proceso. Sin `scheduler-tareas.json`: un short diario como siempre (`SCHEDULER_CRON`; idea + tendencia → `pipelines/short` vía cola; sube `unlisted` si hay canal en el CSV o `youtube.canal` del nicho). Con `scheduler-tareas.json` (ver `.example`, gitignored): varias tareas `short`/`largo` con cron, canal, privacidad, `publicarA: 'HH:MM'` (→ `publishAt` siguiente ocurrencia en `SCHEDULER_TZ`, ≥30 min, DST-safe) y `nichos`; los largos toman tema de `ideas-largo.csv` (`idioma,nivel,tema,prioridad[,canal]`). Shorts sin `publicarA` usan `youtube.publicarA`/`horarios` del nicho si existen. Estado por tarea, recuperación de ejecución perdida, avisos a Telegram. Antes de cada run comprueba el presupuesto (si no alcanza: se omite, no marca la idea y avisa); un bloqueo de QA se avisa como tal. `SCHEDULER_PLATAFORMAS` para los shorts; la idea viaja en el checkpoint (`ideaScheduler`) y se marca si el short se termina luego vía `POST /reanudar/:id`. También agenda la retención |
 
 ---
 
@@ -149,7 +156,10 @@ Prompts compartidos (no por nicho): `prompts/curso/` (guion, humanización, `you
 | Método | Ruta | Descripción |
 |---|---|---|
 | `GET` | `/nichos` | Lista nichos disponibles |
-| `POST` | `/generar` | Pipeline completo (video) |
+| `POST` | `/generar` | Pipeline completo (video); `plataformas` opcional (array de ids, default `['youtube_shorts']`; inválido → 400; sin presupuesto → 402) |
+| `GET` | `/plataformas` | Perfiles de exportación disponibles |
+| `POST` | `/reanudar/:id` | Reanuda un short desde su checkpoint; body opcional con opciones de YouTube |
+| `GET` | `/reanudables` | Shorts sin terminar con checkpoint |
 | `POST` | `/continuar/:id` | Confirma guion editado y reanuda pipeline pausado |
 | `GET` | `/progreso/:id` | SSE de progreso del pipeline principal |
 | `GET` | `/historial` | Últimas 50 generaciones |
@@ -165,12 +175,14 @@ Prompts compartidos (no por nicho): `prompts/curso/` (guion, humanización, `you
 | `GET` | `/youtube/callback` | Callback OAuth2 de Google |
 | `POST` | `/curso/generar` | Genera audio/video para curso de idiomas |
 | `GET` | `/curso/archivos` | Lista archivos generados del curso |
+| `POST` | `/curso/reanudar/:id` | Reanuda un curso desde su checkpoint |
+| `GET` | `/curso/reanudables` | Cursos sin terminar con checkpoint |
 | `POST` | `/largo/generar` | Video largo horizontal por perfil (`nicho`, default `idiomas`; minutos según perfil y `LARGO_MAX_MINUTOS`) |
 | `GET` | `/largo/perfiles` | Perfiles de video largo (idiomas + nichos con `largo/`) |
 | `GET` | `/largo/progreso/:id` | SSE del video largo |
 | `GET` | `/largo/archivos` | Lista videos largos generados (`output/largo/*.json`), con `reanudable`/`etapaPendiente` |
 | `POST` | `/largo/reanudar/:id` | Reanuda un largo fallido desde su checkpoint (`<id>-estado.json`); body opcional con opciones de YouTube |
-| `GET` | `/scheduler/estado` | Estado del scheduler, cola, ideas y retención |
+| `GET` | `/scheduler/estado` | Estado del scheduler, cola, ideas, retención y `costes` (`modo`, `gastoDelDia`, topes) |
 | `POST` | `/scheduler/ejecutar` | Disparo manual (solo con `SCHEDULER_ENABLED=true`); body opcional `{ tarea: '<id>' }` |
 
 ---
@@ -234,6 +246,13 @@ SCHEDULER_ENABLED (opcional — "true" activa el video automático diario; desac
 SCHEDULER_CRON    (opcional — cron del video diario, default "0 9 * * *")
 SCHEDULER_TZ      (opcional — zona horaria del scheduler y la retención, default America/Mexico_City)
 OUTPUT_RETENCION_DIAS (opcional — borra trabajos de output/ con más de N días, a las 03:30 y al arrancar; 0 o sin definir = desactivado)
+SCHEDULER_PLATAFORMAS (opcional — lista separada por comas para los shorts automáticos, validada; default youtube_shorts)
+QA_VIDEO          (opcional — "false" desactiva el QA previo a publicar; default activo en modo avisar)
+QA_VIDEO_ESTRICTO (opcional — "true" = modo bloquear: con errores de QA no se entrega y el video queda reanudable)
+COSTES_MODO       (opcional — observe | warn | cap, default observe; solo cap bloquea)
+COSTES_TOPE_DIARIO_USD / COSTES_TOPE_TRABAJO_USD (opcional — topes en USD, default 10 / 2)
+COSTES_PRECIOS_JSON (opcional — ruta a un JSON que sobrescribe la tabla de precios)
+COSTES_ARCHIVO    (opcional — ruta del gasto diario, default output/costes.json)
 ```
 
 ---
@@ -242,9 +261,10 @@ OUTPUT_RETENCION_DIAS (opcional — borra trabajos de output/ con más de N día
 
 **Remotion**: licencia gratuita para individuos y empresas de ≤3 personas. `npm test` no bundlea ni renderiza Remotion.
 
-**Modelos de imagen**: la lista de modelos permitidos y los defaults viven solo en `middleware/seguridad.js` (`MODELOS_OPENAI`, `MODELO_IMAGEN_*`). `gpt-image-1` (retirado el 23-oct-2026) ya no se usa: `normalizarModeloImagen` lo trata como alias de `gpt-image-2`. Vertex retiró todos los endpoints de Imagen (30-jun-2026): los ids `imagen-*`/`imagegeneration@006` son alias de `gemini-2.5-flash-image`.
+**Modelos de imagen**: la lista de modelos permitidos y los defaults viven solo en `middleware/seguridad.js` (`MODELOS_OPENAI`, `MODELO_IMAGEN_*`). `gpt-image-1` (retirado el 23-oct-2026) ya no se usa: `normalizarModeloImagen` lo trata como alias de `gpt-image-2`. `gpt-image-1-mini` también está retirado (la API responde 400 aunque `/v1/models` lo listara): `migrarImagenRetirada`/`resolverImagen` lo pasan a Google `gemini-2.5-flash-image`, default de largo, curso y scheduler, también al reanudar. Si un modelo no existe, `services/imagenes.js` lanza `ErrorModeloImagen` (`code 'MODELO_IMAGEN'`) y el trabajo aborta sin reintentar ni usar placeholders. Vertex retiró todos los endpoints de Imagen (30-jun-2026): los ids `imagen-*`/`imagegeneration@006` son alias de `gemini-2.5-flash-image`.
 
-**Revisión periódica de APIs**: revisar cada 30 días el estado/pricing/deprecations de OpenAI (GPT-4o, GPT-4o-mini, gpt-image-2, gpt-image-1-mini, Whisper) y Google Cloud (Text-to-Speech Neural2, gemini-2.5-flash-image, Vertex AI).
+**Revisión periódica de APIs**: revisar cada 30 días el estado/pricing/deprecations de OpenAI (GPT-4o, GPT-4o-mini, gpt-image-2, Whisper) y Google Cloud (Text-to-Speech Neural2, gemini-2.5-flash-image, Vertex AI).
+- Revisar también la tabla de precios `PRECIOS_BASE` de `services/costes.js` (o el JSON de `COSTES_PRECIOS_JSON`): los topes de presupuesto dependen de ella.
 - Última revisión: 2026-09-14
 - Próxima revisión: 2026-10-14
 

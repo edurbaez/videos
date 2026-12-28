@@ -13,6 +13,8 @@ const { generarCaption } = require('../services/caption');
 const { generarAudio } = require('../services/audio');
 const { generarImagenesSecuencial, generarImagenesDirectas } = require('../services/imagenes');
 const { enviarTexto, enviarFoto, enviarAudio } = require('../services/telegram');
+const costes = require('../services/costes');
+const { presupuestoDisponible } = require('../lib/entrega');
 
 const router = express.Router();
 // 'error' kept as alias for the current frontend (guion.html, imagenes.html, audio.html, audios-de-aleman.html)
@@ -35,6 +37,18 @@ const uploadRef = multer({
 });
 
 const mensajeDe = err => err?.message || String(err) || 'Error desconocido';
+
+/** Emitter that sends 'costes' (current cost context) right before the final event. */
+const conCostes = emit => (evento, datos) => {
+  if (evento === 'finalizado' || evento === 'pipeline_error') {
+    const c = costes.costesActuales();
+    if (c) emit('costes', { totalUsd: c.totalUsd, porServicio: c.porServicio });
+  }
+  emit(evento, datos);
+};
+
+/** Runs a paid util job inside the queue and its own cost context. */
+const ejecutarUtil = (id, tipo, emit, tarea) => costes.ejecutarConCostes({ id, tipo }, () => cola.ejecutar(id, emit, tarea));
 
 router.post('/util/subir-referencia', seg.limitarGenerar, uploadRef.single('imagen'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No se recibió ningún archivo.' });
@@ -61,13 +75,18 @@ router.post('/util/guion', seg.limitarGenerar, async (req, res) => {
     return res.status(400).json({ error: e.message });
   }
 
+  if (!presupuestoDisponible(res)) return;
   try {
     console.log(`[${ts()}] Util/guion: generando para tema="${tema}" nicho=${nichoConfig.id}`);
-    const { guion_final } = await generarGuion(tema, 'util-' + Date.now(), nichoConfig);
-    const caption = await generarCaption(guion_final, nichoConfig);
-    await enviarTexto(`${guion_final}\n\n---\n${caption}`);
+    const id = 'util-' + Date.now();
+    const r = await costes.ejecutarConCostes({ id, tipo: 'util-guion' }, async () => {
+      const { guion_final } = await generarGuion(tema, id, nichoConfig);
+      const caption = await generarCaption(guion_final, nichoConfig);
+      await enviarTexto(`${guion_final}\n\n---\n${caption}`);
+      return { guion: guion_final, caption, costeUsd: costes.costesActuales()?.totalUsd || 0 };
+    });
     console.log(`[${ts()}] Util/guion: enviado a Telegram.`);
-    res.json({ guion: guion_final, caption });
+    res.json(r);
   } catch (err) {
     console.error(`[util/guion] ERROR:`, err.message);
     res.status(500).json({ error: err.message });
@@ -101,11 +120,12 @@ router.post('/util/imagenes', seg.limitarGenerar, (req, res) => {
     return res.status(400).json({ error: e.message });
   }
 
+  if (!presupuestoDisponible(res)) return;
   const id = 'util-' + uuidv4();
   res.json({ id });
-  const emit = canalImagenes.emisor(id);
+  const emit = conCostes(canalImagenes.emisor(id));
 
-  cola.ejecutar(id, emit, async () => {
+  ejecutarUtil(id, 'util-imagenes', emit, async () => {
     try {
       console.log(`[${ts()}] Util/imagenes: tema="${tema}" cantidad=${cantidad} nicho=${nichoConfig.id}`);
 
@@ -135,11 +155,12 @@ router.post('/util/audio', seg.limitarGenerar, (req, res) => {
   const tema = seg.sanitizarTema(req.body.tema);
   if (!tema) return res.status(400).json({ error: 'El campo "tema" es obligatorio.' });
 
+  if (!presupuestoDisponible(res)) return;
   const id = 'audio-' + uuidv4();
   res.json({ id });
-  const emit = canalAudio.emisor(id);
+  const emit = conCostes(canalAudio.emisor(id));
 
-  cola.ejecutar(id, emit, async () => {
+  ejecutarUtil(id, 'util-audio', emit, async () => {
     try {
       const nichoConfig = cargarNicho(nicho);
       if (idioma) nichoConfig.idioma = idioma;
@@ -173,8 +194,8 @@ router.post('/util/audio', seg.limitarGenerar, (req, res) => {
 });
 
 router.post('/util/imagenes-directas', seg.limitarGenerar, (req, res) => {
-  const { api = 'google' } = req.body;
-  const modelo   = seg.normalizarModeloImagen(req.body.modelo);
+  const { api, modelo: modeloPedido } = seg.migrarImagenRetirada(req.body.api ?? 'google', req.body.modelo);
+  const modelo   = seg.normalizarModeloImagen(modeloPedido);
   const prompt   = seg.sanitizarTema(req.body.prompt);
   const cantidad = seg.validarCantidad(req.body.cantidad ?? 2);
 
@@ -190,11 +211,12 @@ router.post('/util/imagenes-directas', seg.limitarGenerar, (req, res) => {
     return res.status(400).json({ error: e.message });
   }
 
+  if (!presupuestoDisponible(res)) return;
   const id = 'util-' + uuidv4();
   res.json({ id });
-  const emit = canalImagenes.emisor(id);
+  const emit = conCostes(canalImagenes.emisor(id));
 
-  cola.ejecutar(id, emit, async () => {
+  ejecutarUtil(id, 'util-imagenes', emit, async () => {
     try {
       const modeloFinal = modelo || (api === 'google' ? seg.MODELO_IMAGEN_GOOGLE_DEFAULT : seg.MODELO_IMAGEN_OPENAI_DEFAULT);
       const apiNombre = api === 'google' ? 'Google Imagen' : `OpenAI ${modeloFinal}`;

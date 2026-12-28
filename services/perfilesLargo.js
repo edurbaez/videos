@@ -36,6 +36,7 @@ const PROMPTS_LARGO = {
   youtubeTitulo:      { archivo: 'youtube-titulo.txt',      respaldo: 'curso' },
   youtubeDescripcion: { archivo: 'youtube-descripcion.txt', respaldo: 'curso' },
   youtubeTags:        { archivo: 'youtube-tags.txt',        respaldo: 'curso' },
+  youtubeMiniatura:   { archivo: 'youtube-miniatura.txt',   opcional: true },
 };
 // The built-in profile keeps its YouTube prompts where they always lived
 const CARPETA_IDIOMAS = { youtubeTitulo: 'curso', youtubeDescripcion: 'curso', youtubeTags: 'curso' };
@@ -90,15 +91,16 @@ function leerJson(ruta, id) {
 
 function leerPrompts(id, dir) {
   const prompts = {};
-  for (const [clave, { archivo, respaldo }] of Object.entries(PROMPTS_LARGO)) {
+  for (const [clave, { archivo, respaldo, opcional }] of Object.entries(PROMPTS_LARGO)) {
     if (id === ID_PERFIL_DEFECTO) {
+      if (opcional) continue;
       prompts[clave] = leerPromptArchivo(CARPETA_IDIOMAS[clave] || 'largo', archivo);
       continue;
     }
     const ruta = path.join(dir, archivo);
     if (fs.existsSync(ruta)) prompts[clave] = fs.readFileSync(ruta, 'utf-8');
     else if (respaldo) prompts[clave] = leerPromptArchivo(respaldo, archivo);
-    else throw new Error(`El perfil de video largo "${id}" no tiene ${archivo}.`);
+    else if (!opcional) throw new Error(`El perfil de video largo "${id}" no tiene ${archivo}.`);
   }
   return prompts;
 }

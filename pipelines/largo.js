@@ -17,6 +17,11 @@ const { cola } = require('../lib/cola');
 const { guardarEntrada } = require('../utils/historial');
 const { ajustarPublicacion, resolverOpcionesYoutube, ErrorValidacion } = require('../lib/opcionesYoutube');
 const { generarMiniatura } = require('../services/miniatura');
+const costes = require('../services/costes');
+const { controlarVideo, seguimientoCostes } = require('../lib/entrega');
+
+const ANCHO_VIDEO = 1920;
+const ALTO_VIDEO = 1080;
 
 /** GET /largo/config shape for a profile (the default one keeps the historical limits). */
 function limitesDe(perfil) {
@@ -95,8 +100,6 @@ function construirParams(datos = {}) {
   const d = perfil.defaults;
   const minutosNum = parseInt(datos.minutos);
   const segNum = parseInt(datos.segundosPorImagen);
-  const apiImagen = datos.apiImagen === 'google' ? 'google' : 'openai';
-  const modeloPedido = seg.normalizarModeloImagen(datos.modeloImagen);
   return {
     id: datos.id || 'largo-' + uuidv4(),
     nicho: perfil.id,
@@ -110,10 +113,7 @@ function construirParams(datos = {}) {
     palabras: datos.palabras ? String(datos.palabras).trim().slice(0, 300) : '',
     minutos: acotar(Number.isNaN(minutosNum) ? perfil.minutos.default : minutosNum, perfil.minutos.min, perfil.minutos.max),
     segundosPorImagen: Number.isNaN(segNum) ? d.segundosPorImagen : acotar(segNum, SEG_IMAGEN_MIN, SEG_IMAGEN_MAX),
-    apiImagen,
-    modeloImagen: apiImagen === 'google'
-      ? seg.MODELO_IMAGEN_GOOGLE_DEFAULT
-      : (seg.MODELOS_OPENAI.has(modeloPedido) ? modeloPedido : seg.MODELO_IMAGEN_OPENAI_ECONOMICO),
+    ...seg.resolverImagen(datos.apiImagen, datos.modeloImagen),
     youtube: datos.youtube || resolverOpcionesYoutube({}, modo),
   };
 }
@@ -252,7 +252,7 @@ function construirSrt(segmentos) {
 }
 
 /** Thumbnail + subtitles for the upload; any failure only skips that extra. */
-async function prepararExtrasYoutube({ id, titulo, segmentos, estado, dirImg }) {
+async function prepararExtrasYoutube({ id, titulo, guion, perfil, segmentos, estado, dirImg }) {
   const extras = {};
   try {
     const srt = construirSrt(segmentos);
@@ -265,10 +265,17 @@ async function prepararExtrasYoutube({ id, titulo, segmentos, estado, dirImg }) 
     console.warn(`[${ts()}] Largo ${id}: no se pudo escribir el SRT: ${err.message}`);
   }
   try {
-    const primera = (estado.escenas || []).find(e => typeof e.imagen === 'string' && RE_IMAGEN.test(e.imagen));
-    const fondo = primera && path.join(dirImg, primera.imagen);
-    if (fondo && fs.existsSync(fondo)) {
-      extras.miniatura = await generarMiniatura({ imagenFondo: fondo, titulo, rutaDestino: path.join(DIR_LARGO, `${id}-miniatura.jpg`) });
+    const propias = (estado.escenas || []).filter(e => typeof e.imagen === 'string' && RE_IMAGEN.test(e.imagen)
+      && !e.imagenReutilizada && fs.existsSync(path.join(dirImg, e.imagen)));
+    if (propias.length) {
+      let portada = null;
+      try {
+        portada = await yt.elegirPortada(titulo, guion, propias, perfil);
+      } catch (err) {
+        console.warn(`[${ts()}] Largo ${id}: miniatura con el título y la primera imagen: ${err.message}`);
+      }
+      const elegida = propias.find(e => e.n === portada?.escena) || propias[0];
+      extras.miniatura = await generarMiniatura({ imagenFondo: path.join(dirImg, elegida.imagen), titulo, texto: portada?.texto, rutaDestino: path.join(DIR_LARGO, `${id}-miniatura.jpg`) });
     }
   } catch (err) {
     console.warn(`[${ts()}] Largo ${id}: no se pudo generar la miniatura: ${err.message}`);
@@ -288,6 +295,13 @@ async function ejecutarSinCola(p, emit, { estado: previo = null } = {}) {
     emit('pipeline_error', { mensaje: err.message });
     throw err;
   }
+  // Checked before any checkpoint is written: a rejected fresh job leaves nothing resumable behind
+  try {
+    costes.asegurarPresupuesto({ estimadoUsd: 0 });
+  } catch (err) {
+    emit('pipeline_error', { mensaje: err.message, codigo: err.code || null });
+    throw err;
+  }
   const esIdiomas = perfil.id === ID_PERFIL_DEFECTO;
   const youtube = p.youtube || {};
   const dirTrabajo  = path.join(DIR_LARGO, id);
@@ -305,6 +319,7 @@ async function ejecutarSinCola(p, emit, { estado: previo = null } = {}) {
     : { version: VERSION_ESTADO, id, creado: new Date().toISOString(), etapas: [] };
   estado.params = paramsPersistibles({ ...p, nicho });
   delete estado.error;
+  const gasto = seguimientoCostes(estado);
 
   const guardarEstado = etapa => {
     if (etapa && !estado.etapas.includes(etapa)) estado.etapas.push(etapa);
@@ -443,7 +458,7 @@ async function ejecutarSinCola(p, emit, { estado: previo = null } = {}) {
               emit('imagenes_progreso', { hechos: previas + hechos, total: escenas.length });
             });
           } catch (errImg) {
-            if (!previas) throw errImg;
+            if (!previas || errImg.code === 'MODELO_IMAGEN') throw errImg;
             console.warn(`[${ts()}] Largo ${id}: ninguna imagen pendiente se pudo generar, se reutilizan las recuperadas: ${errImg.message}`);
           }
         }
@@ -506,12 +521,32 @@ async function ejecutarSinCola(p, emit, { estado: previo = null } = {}) {
         meta.video = urlDeRuta(rutaMp4);
         guardarMeta();
         estado.rutas.mp4 = meta.video;
+        delete estado.qa;
         guardarEstado('video');
       } else {
         meta.video = urlDeRuta(rutaMp4);
         guardarMeta();
       }
       emit('video_listo', { video: meta.video });
+
+      // Pre-publish QA gate (before the upload; a block drops the video so a resume re-renders)
+      const qa = await controlarVideo({
+        ruta: rutaMp4,
+        esperado: { ancho: ANCHO_VIDEO, alto: ALTO_VIDEO, duracionAudio, requiereAudio: true, pantallaCompleta: true },
+        emit,
+        etiqueta: `Largo ${id}`,
+        alBloquear: resultado => {
+          estado.qa = resultado;
+          estado.etapas = estado.etapas.filter(e => e !== 'video');
+          guardarEstado();
+        },
+      });
+      if (qa) {
+        estado.qa = qa;
+        meta.qa = { ok: qa.ok, modo: qa.modo, errores: qa.errores, avisos: qa.avisos };
+        guardarMeta();
+        guardarEstado();
+      }
     }
 
     let youtubePendiente = false;
@@ -529,7 +564,7 @@ async function ejecutarSinCola(p, emit, { estado: previo = null } = {}) {
           // YouTube rejects '<' and '>' in title and description
           const capitulosTxt = capitulos.map(c => `${formatearTiempo(c.inicio)} ${c.titulo}`).join('\n');
           const titulo = ytMeta.titulo.replace(/[<>]/g, '').slice(0, 100);
-          const extras = await prepararExtrasYoutube({ id, titulo, segmentos, estado, dirImg });
+          const extras = await prepararExtrasYoutube({ id, titulo, guion: textoPlano, perfil, segmentos, estado, dirImg });
           const resultado = await yt.subirVideo({
             rutaVideo: rutaMp4,
             titulo,
@@ -560,6 +595,9 @@ async function ejecutarSinCola(p, emit, { estado: previo = null } = {}) {
       }
     }
 
+    const coste = gasto.actualizar();
+    meta.costeUsd = coste.totalUsd;
+    guardarMeta();
     if (!estado.historialGuardado) {
       try {
         guardarEntrada({
@@ -579,6 +617,8 @@ async function ejecutarSinCola(p, emit, { estado: previo = null } = {}) {
             ...(meta.video ? { video: meta.video } : {}),
           },
           ...(meta.youtubeUrl ? { youtubeUrl: meta.youtubeUrl } : {}),
+          ...(meta.qa ? { qa: meta.qa } : {}),
+          costeUsd: coste.totalUsd,
         });
         estado.historialGuardado = true;
       } catch (errHist) {
@@ -592,19 +632,23 @@ async function ejecutarSinCola(p, emit, { estado: previo = null } = {}) {
     } else {
       guardarEstado('finalizado');
     }
+    emit('costes', { totalUsd: coste.totalUsd, porServicio: coste.porServicio });
     emit('finalizado', meta);
     console.log(`[${ts()}] Largo ${id}: completado.`);
     return meta;
   } catch (err) {
     const mensaje = err?.response?.data ? JSON.stringify(err.response.data) : (err?.message || String(err));
     console.error(`[largo/generar] ERROR:`, mensaje);
+    let coste = null;
     try {
+      coste = gasto.actualizar();
       estado.error = { etapa: etapaPendiente(estado), mensaje: mensaje.slice(0, 500), fecha: new Date().toISOString() };
       guardarEstado();
     } catch (errEstado) {
       console.error(`[${ts()}] Largo ${id}: no se pudo guardar el checkpoint: ${errEstado.message}`);
     }
-    emit('pipeline_error', { mensaje });
+    if (coste) emit('costes', { totalUsd: coste.totalUsd, porServicio: coste.porServicio });
+    emit('pipeline_error', { mensaje, codigo: err?.code || null });
     throw err;
   } finally {
     // Partial TTS chunks are never reused by generarAudioLargo, so the work dir is always disposable
@@ -612,10 +656,10 @@ async function ejecutarSinCola(p, emit, { estado: previo = null } = {}) {
   }
 }
 
-/** Same as ejecutarSinCola but waits for a slot in the global pipeline queue. */
+/** Same as ejecutarSinCola but waits for a slot in the global pipeline queue, inside its own cost context. */
 function ejecutar(p, emit, opciones) {
   activos.add(p.id);
-  return cola.ejecutar(p.id, emit, () => ejecutarSinCola(p, emit, opciones))
+  return costes.ejecutarConCostes({ id: p.id, tipo: 'largo' }, () => cola.ejecutar(p.id, emit, () => ejecutarSinCola(p, emit, opciones)))
     .finally(() => activos.delete(p.id));
 }
 
@@ -644,7 +688,13 @@ async function reanudar(id, emit, { youtube, estado } = {}) {
   if (!actual) throw Object.assign(new Error('No hay un estado reanudable para ese video.'), { codigo: 404 });
   const motivo = motivoNoReanudable(actual, { youtube });
   if (motivo) throw Object.assign(new Error(motivo), { codigo: 409 });
-  const p = { ...actual.params, id, ...(youtube ? { youtube } : {}) };
+  const p = {
+    ...actual.params,
+    // The saved model may have been retired since the checkpoint was written
+    ...seg.resolverImagen(actual.params.apiImagen, actual.params.modeloImagen),
+    id,
+    ...(youtube ? { youtube } : {}),
+  };
   return ejecutar(p, emit, { estado: actual });
 }
 

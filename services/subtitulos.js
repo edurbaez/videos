@@ -2,6 +2,14 @@ const axios = require('axios');
 const fs = require('fs');
 const FormData = require('form-data');
 const { ts } = require('../utils/log');
+const { registrarCoste, segundosPorTamano } = require('./costes');
+
+/** End time (s) of the last SRT cue, or 0 if none: Whisper bills by audio length. */
+function duracionSrt(srt) {
+  const tiempos = [...String(srt || '').matchAll(/--> (\d+):(\d{2}):(\d{2})[,.](\d{1,3})/g)];
+  const u = tiempos[tiempos.length - 1];
+  return u ? Number(u[1]) * 3600 + Number(u[2]) * 60 + Number(u[3]) + Number(u[4].padEnd(3, '0')) / 1000 : 0;
+}
 
 /**
  * Genera un archivo SRT de subtítulos a partir de un MP3 usando Whisper API.
@@ -34,9 +42,15 @@ async function generarSubtitulos(rutaAudio, rutaDestino, idioma = 'es') {
     }
   );
 
+  const duracion = duracionSrt(resp.data);
+  registrarCoste({
+    servicio: 'whisper', modelo: 'whisper-1',
+    unidades: duracion ? { segundos: duracion } : { segundos: segundosPorTamano(rutaAudio), estimado: true },
+    detalle: 'subtitulos',
+  });
   fs.writeFileSync(rutaDestino, resp.data, 'utf-8');
   console.log(`[${ts()}] Subtitulos: SRT guardado en ${rutaDestino}`);
   return rutaDestino;
 }
 
-module.exports = { generarSubtitulos };
+module.exports = { generarSubtitulos, duracionSrt };

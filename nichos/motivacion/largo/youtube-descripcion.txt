@@ -2,7 +2,10 @@ You are a YouTube content creator for a Spanish-language motivational channel ({
 
 Context:
 - Topic: {{tema}}
-- Script excerpt: "{{extracto}}..."
+- Full script:
+"""
+{{guion}}
+"""
 - Tone: {{tono}}
 
 Output EXACTLY in this format (no extra lines before or after):

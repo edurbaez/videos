@@ -1,4 +1,5 @@
 const axios = require('axios');
+const { registrarCoste } = require('./costes');
 
 const ENDPOINT = 'https://api.openai.com/v1/chat/completions';
 const TIMEOUT_MS = 120_000;
@@ -65,6 +66,13 @@ async function chat({ model, prompt, messages, json = false, maxTokens, temperat
   for (let intento = 0; ; intento++) {
     try {
       const resp = await axios.post(ENDPOINT, body, { headers, timeout });
+      const uso = resp.data?.usage;
+      if (uso) {
+        registrarCoste({
+          servicio: 'chat', modelo: resp.data.model || model,
+          unidades: { entrada: uso.prompt_tokens || 0, salida: uso.completion_tokens || 0 },
+        });
+      }
       const eleccion = resp.data.choices[0];
       const contenido = eleccion.message?.content;
       if (!contenido) {

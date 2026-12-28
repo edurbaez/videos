@@ -1,0 +1,17 @@
+You design thumbnails for a Spanish-language motivational YouTube channel ({{nombre_nicho}}).
+
+Title (shown right next to the thumbnail): "{{titulo}}"
+
+Full script:
+"""
+{{guion}}
+"""
+
+Available images (number and description):
+{{escenas}}
+
+Choose:
+1. "texto": the words printed on the thumbnail, in Spanish. 2-3 words (4 at most), 28 characters at most. It COMPLEMENTS the title: adds the tension, the feeling or the consequence, never repeats the title's key words. Correct spelling and accents, no quotes, no emoji, nothing the script contradicts.
+2. "escena": the number of the image that works best at phone size: one clear subject, preferably a person with a readable emotion or gesture, simple background, good light, connected to the text. Avoid calendars, empty rooms and cluttered desks.
+
+Return JSON: {"texto": "...", "escena": <number>}

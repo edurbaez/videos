@@ -168,10 +168,8 @@ function validarFechaProgramada(valor) {
 // se acepta como alias de gpt-image-2 para no romper formularios/estado guardado.
 const MODELOS_OPENAI = new Set([
   'gpt-image-2',
-  'gpt-image-1-mini',
 ]);
 const MODELO_IMAGEN_OPENAI_DEFAULT = 'gpt-image-2';
-const MODELO_IMAGEN_OPENAI_ECONOMICO = 'gpt-image-1-mini';
 const MODELO_IMAGEN_GOOGLE_DEFAULT = 'gemini-2.5-flash-image';
 // Retired models kept as aliases so old requests, history and saved forms keep working
 // (Vertex AI shut down every Imagen endpoint on 2026-06-30).
@@ -187,6 +185,23 @@ const ALIAS_MODELOS = {
 
 function normalizarModeloImagen(modelo) {
   return ALIAS_MODELOS[modelo] || modelo;
+}
+
+// Retired OpenAI models whose replacement lives in another provider, so an alias alone is not enough
+const RETIRADOS_A_GOOGLE = new Set(['gpt-image-1-mini']);
+
+/** Moves a request or checkpoint that names a retired budget model to its replacement; anything else is untouched. */
+function migrarImagenRetirada(api, modelo) {
+  return RETIRADOS_A_GOOGLE.has(modelo) ? { api: 'google', modelo: MODELO_IMAGEN_GOOGLE_DEFAULT } : { api, modelo };
+}
+
+/** Lenient { apiImagen, modeloImagen } for long/course videos: always a valid pair, Google unless OpenAI is requested. */
+function resolverImagen(apiPedida, modeloPedido) {
+  const migrado = migrarImagenRetirada(apiPedida, modeloPedido);
+  const modelo = normalizarModeloImagen(migrado.modelo);
+  const esOpenai = migrado.api === 'openai' || (migrado.api !== 'google' && MODELOS_OPENAI.has(modelo));
+  if (!esOpenai) return { apiImagen: 'google', modeloImagen: MODELO_IMAGEN_GOOGLE_DEFAULT };
+  return { apiImagen: 'openai', modeloImagen: MODELOS_OPENAI.has(modelo) ? modelo : MODELO_IMAGEN_OPENAI_DEFAULT };
 }
 const MODELOS_GOOGLE = new Set([
   'gemini-2.5-flash-image',
@@ -257,9 +272,10 @@ module.exports = {
   claveCoincide,
   validarModelo,
   normalizarModeloImagen,
+  migrarImagenRetirada,
+  resolverImagen,
   MODELOS_OPENAI,
   MODELO_IMAGEN_OPENAI_DEFAULT,
-  MODELO_IMAGEN_OPENAI_ECONOMICO,
   MODELO_IMAGEN_GOOGLE_DEFAULT,
   verificarMagicBytes,
   MAX_SSE_CLIENTES,

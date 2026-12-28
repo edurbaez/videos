@@ -193,6 +193,16 @@ test('partirTitulo: balanced lines, max 3, strips hashtags/emoji, truncates', ()
   assert.deepEqual(partirTitulo('a\u0000b\nc'), ['a b c']);
 });
 
+test('construirFiltro: short text is bigger and leaves the duration badge corner free', () => {
+  const lineas = ['VUELVE SIN', 'CASTIGO'];
+  const normal = construirFiltro({ ancho: 1280, alto: 720, lineas, conFuente: true });
+  const corto = construirFiltro({ ancho: 1280, alto: 720, lineas, conFuente: true, destacado: true });
+  const tamano = f => Number(/fontsize=(\d+)/.exec(f)[1]);
+  assert.ok(tamano(corto) > tamano(normal));
+  assert.match(corto, /x=64:/);
+  assert.match(normal, /x=\(w-text_w\)\/2/);
+});
+
 test('construirFiltro never embeds the title text in the filtergraph', () => {
   const filtro = construirFiltro({ ancho: 1280, alto: 720, lineas: ["it's: [x];%{pts}", 'b'], conFuente: true });
   assert.doesNotMatch(filtro, /it's|%\{pts\}/);

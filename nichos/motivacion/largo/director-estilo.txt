@@ -5,18 +5,26 @@ Outline:
 {{secciones}}
 Tone of the narration: {{tono}}
 
+Full narration script (in Spanish; source for the characters and settings, never text to be drawn):
+"""
+{{guion}}
+"""
+
 Before any image is generated, write the STYLE GUIDE that will be prepended to every image prompt of this video. It must be concrete and reproducible by an image model (gpt-image / Imagen), not vague.
 
 Define:
-- Look: photorealistic cinematic film still (or one other precise technique if the topic clearly calls for it), lens and depth of field, film grain.
+- Look: full-frame photorealistic cinematic photograph (or one other precise technique if the topic clearly calls for it), lens and depth of field, film grain.
 - Lighting: dramatic, motivated light (golden hour, low-key with a single strong source, backlight, rim light) and how it evolves from darker scenes (struggle) to brighter ones (breakthrough).
+- Exposure: most viewers watch on a phone. Even in low-key scenes the subject is clearly lit and midtones are readable; never a mostly black frame.
 - Color palette: 4-6 named colors with their role, coherent across the whole video (e.g. deep teal shadows, warm amber highlights).
 - Composition rules, camera angles and the emotional range of the scenes (struggle, doubt, effort, breakthrough, calm strength).
 - Characters: {{personajes}}
+  Read the script first: the protagonist must match the gender, age, job and circumstances of the person whose story it tells. Never default to a man. State the gender explicitly.
 
 Rules:
 - Written in English, as direct instructions to an image model.
 - The images must never contain text, letters, numbers, signs with writing, logos or watermarks (captions are added later in post-production).
+- Every image fills the whole canvas: never ask for letterbox, black bars, widescreen film ratios or borders.
 - No celebrities' faces or real people's likenesses: when the script talks about a real person, depict an anonymous figure, a silhouette, hands, a symbolic object or the setting instead.
 - No gore, no weapons pointed at the viewer, no self-harm imagery, nothing sexualized.
 - Keep it under 170 words for "estilo" and under 80 words for "personajes".

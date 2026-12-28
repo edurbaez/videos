@@ -1,7 +1,6 @@
 const {
   MODELOS_OPENAI,
   MODELO_IMAGEN_OPENAI_DEFAULT,
-  MODELO_IMAGEN_OPENAI_ECONOMICO,
   MODELO_IMAGEN_GOOGLE_DEFAULT,
 } = require('../middleware/seguridad');
 
@@ -30,6 +29,5 @@ module.exports = {
   // Image model lists live in middleware/seguridad.js (single source of truth)
   MODELOS_OPENAI,
   MODELO_IMAGEN_OPENAI_DEFAULT,
-  MODELO_IMAGEN_OPENAI_ECONOMICO,
   MODELO_IMAGEN_GOOGLE_DEFAULT,
 };

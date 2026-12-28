@@ -6,6 +6,7 @@ const { IDIOMAS_CURSO, IDIOMA_CURSO_DEFAULT, NIVELES, NIVEL_DEFAULT } = require(
 const { planificar } = require('../services/guionLargo');
 const { listarPerfilesLargo, cargarPerfilLargo, ID_PERFIL_DEFECTO } = require('../services/perfilesLargo');
 const pipelineLargo = require('../pipelines/largo');
+const { presupuestoDisponible } = require('../lib/entrega');
 
 const { LIMITES } = pipelineLargo;
 const router = express.Router();
@@ -59,6 +60,7 @@ router.post('/largo/generar', seg.limitarGenerar, (req, res) => {
     if (e instanceof ErrorValidacion) return res.status(400).json({ error: e.message });
     throw e;
   }
+  if (!presupuestoDisponible(res)) return;
 
   const secciones = planificar(params.minutos, cargarPerfilLargo(params.nicho)).numSecciones;
   res.json({ id: params.id, minutos: params.minutos, secciones });
@@ -82,6 +84,7 @@ router.post('/largo/reanudar/:id', seg.limitarGenerar, (req, res) => {
 
   const motivo = pipelineLargo.motivoNoReanudable(estado, { youtube });
   if (motivo) return res.status(409).json({ error: motivo });
+  if (!presupuestoDisponible(res)) return;
 
   const etapaPendiente = pipelineLargo.etapaPendiente(estado, youtube ? { ...estado.params, youtube } : estado.params);
   const emit = nuevaSesionSse(id);

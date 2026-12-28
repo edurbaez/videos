@@ -7,6 +7,7 @@ const { ejecutarConLimite, crearLimitadorTiempo, esperar } = require('../utils/c
 const { llamarOpenAIImagen, llamarGoogleImagen } = require('./imagenes');
 const { renderPrompt } = require('../utils/prompts');
 const { cargarPerfilLargo } = require('./perfilesLargo');
+const { recortarBandas } = require('./bandasNegras');
 
 const ESCENAS_POR_LOTE = 12;
 const CONCURRENCIA_LOTES = 3;
@@ -17,6 +18,7 @@ const BACKOFF_BASE_MS = 15000;
 const BACKOFF_MAX_MS = 90000;
 const PAUSA_RESCATE_MS = 60000;
 const MAX_CHARS_TEXTO = 60;
+const MAX_CHARS_GUION = 40000;
 // Por debajo de esta fracción del objetivo, la última escena de una sección se funde con la anterior
 const FRACCION_MINIMA = 0.4;
 const VENTANA_TEXTO_REPETIDO = 3;
@@ -79,6 +81,7 @@ async function generarGuiaEstilo({ titulo, tema, idioma, nivel, formato, seccion
     idioma: LANG_NAMES[idioma],
     formato: perfil.textos.formatoArte[f],
     secciones: secciones.map((s, i) => `${i + 1}. ${s.titulo}`).join('\n'),
+    guion: secciones.map(s => s.texto || '').join('\n\n').trim().slice(0, MAX_CHARS_GUION),
     personajes,
   });
   const guia = JSON.parse(await chat(prompt, { maxTokens: 800, temperature: 0.5, json: true }));
@@ -164,7 +167,7 @@ function componerPrompt(guia, escena, orientacion) {
 
 Scene: ${quitarCitas(escena.prompt)}
 
-Strict rules: absolutely no text, letters, words, numbers, labels or logos anywhere in the image. ${formatoDe(orientacion).composicion} Keep the bottom fifth of the frame visually calm, a caption will be overlaid there.`;
+Strict rules: absolutely no text, letters, words, numbers, labels or logos anywhere in the image. ${formatoDe(orientacion).composicion} The picture fills the entire canvas edge to edge, with real scene content reaching the top and bottom edges: no letterbox, no black bars, no borders or frames. Keep the bottom fifth visually calm and uncluttered; never draw subtitles or captions.`;
 }
 
 // Image APIs enforce per-minute quotas (429); retrying immediately just hits the same wall.
@@ -182,15 +185,17 @@ async function generarEscena(e, guia, generar, ruta, orientacion, escenaRespaldo
   for (let intento = 1; intento <= INTENTOS_IMAGEN; intento++) {
     try {
       fs.writeFileSync(ruta, await generar(prompt));
+      await recortarBandas(ruta).catch(err => console.warn(`[escenasLargo] escena ${e.n}: no se pudieron revisar las bandas negras: ${err.message}`));
       e.imagen = ruta;
       delete e.errorImagen;
       return;
     } catch (err) {
       e.errorImagen = err.message.slice(0, 300);
       console.error(`[escenasLargo] escena ${e.n} intento ${intento}: ${err.message}`);
+      if (err.code === 'MODELO_IMAGEN') throw err;
       if (esBloqueoContenido(err)) {
         // Fall back to the style guide alone: the scene prompt is what usually trips the filter.
-        prompt = `${guia.estilo}\n\nScene: ${escenaRespaldo}.\n\nNo text, letters or logos. ${formatoDe(orientacion).composicion}`;
+        prompt = `${guia.estilo}\n\nScene: ${escenaRespaldo}.\n\nNo text, letters, subtitles or logos. No letterbox or black bars. ${formatoDe(orientacion).composicion}`;
       } else if (!esTransitorio(err)) {
         return;
       }
@@ -211,11 +216,19 @@ async function generarImagenesEscenas(escenas, guia, { apiImagen, modeloImagen, 
   const { escenaRespaldo } = perfilDe(perfil).textos;
   fs.mkdirSync(dir, { recursive: true });
   const turno = crearLimitadorTiempo(MS_ENTRE_IMAGENES);
+  let errorModelo = null;
   const generar = async prompt => {
     await turno();
-    return apiImagen === 'google'
-      ? llamarGoogleImagen(prompt, modeloImagen, formato.google)
-      : llamarOpenAIImagen(prompt, modeloImagen, calidad, formato.openai);
+    // Workers already waiting for their slot must not call a model known to be gone
+    if (errorModelo) throw errorModelo;
+    try {
+      return await (apiImagen === 'google'
+        ? llamarGoogleImagen(prompt, modeloImagen, formato.google)
+        : llamarOpenAIImagen(prompt, modeloImagen, calidad, formato.openai));
+    } catch (err) {
+      if (err.code === 'MODELO_IMAGEN') errorModelo = err;
+      throw err;
+    }
   };
   const rutaDe = e => path.join(dir, `escena-${String(e.n).padStart(3, '0')}.png`);
 
@@ -234,7 +247,10 @@ async function generarImagenesEscenas(escenas, guia, { apiImagen, modeloImagen, 
   }
 
   const conImagen = escenas.filter(e => e.imagen);
-  if (!conImagen.length) throw new Error('No se pudo generar ninguna imagen de escena.');
+  if (!conImagen.length) {
+    const ultimo = escenas.find(e => e.errorImagen)?.errorImagen;
+    throw new Error(`No se pudo generar ninguna imagen de escena.${ultimo ? ` Motivo: ${ultimo}` : ''}`);
+  }
   escenas.forEach((e, i) => {
     if (e.imagen) return;
     e.imagen = (escenas.slice(0, i).reverse().find(x => x.imagen) || conImagen[0]).imagen;

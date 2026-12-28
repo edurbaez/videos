@@ -165,4 +165,6 @@ test('quitarCitas / componerPrompt: quoted words never reach the image model', (
   const prompt = componerPrompt({ estilo: 'Flat vector.', personajes: '' }, { prompt: "A sign labeled 'Hallo'." }, 'horizontal');
   assert.doesNotMatch(prompt, /Hallo/);
   assert.match(prompt, /Scene: A sign labeled a symbol\./);
+  assert.match(prompt, /no letterbox, no black bars/);
+  assert.doesNotMatch(prompt, /will be overlaid/);
 });

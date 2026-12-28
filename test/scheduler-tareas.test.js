@@ -11,6 +11,11 @@ const pipelineShort = require('../pipelines/short');
 const pipelineLargo = require('../pipelines/largo');
 const tendencias = require('../services/tendencias');
 const telegram = require('../services/telegram');
+const costes = require('../services/costes');
+
+costes.configurarArchivoCostes(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'costes-sched-')), 'costes.json'));
+delete process.env.COSTES_MODO;
+delete process.env.SCHEDULER_PLATAFORMAS;
 
 const NICHOS = new Set(['motivacion', 'historia', 'salud_ejercicio']);
 const LIMITES = { minMinutos: 3, maxMinutos: 30 };
@@ -430,7 +435,7 @@ test('tasks: short restricted to niches and long task with per-task state; failu
   assert.equal(p.formato, 'dialogo');
   assert.equal(p.genero, 'femenino');
   assert.equal(p.tts, 'google');
-  assert.equal(p.apiImagen, 'openai');
+  assert.equal(p.apiImagen, 'google');
   assert.equal(p.segundosPorImagen, 20);
   assert.equal(p.youtube.subirYoutube, false); // no channel configured
   assert.ok(avisos.some(a => /largo · tarea largo-de/.test(a) && /Rutina diaria/.test(a)));
@@ -531,11 +536,86 @@ test('construirParamsLargo delegates to pipelines/largo construirParams and fail
   assert.equal(p.tema, 'Tema');
   assert.equal(p.idioma, 'fr');
   assert.equal(p.tts, 'openai');
-  assert.equal(construidos[0].apiImagen, 'openai');
+  assert.equal(construidos[0].apiImagen, 'google');
 
   delete pipelineLargo.construirParams;
   assert.throws(
     () => scheduler.construirParamsLargo({ idea: { tema: 'x' }, largo: { nicho: 'idiomas' }, youtube: {} }),
     /no exporta construirParams/,
   );
+});
+
+// ─── Integration: budget, platforms, QA notice, resumed ideas ──────────────
+
+function conEnv(t, vars) {
+  const previos = {};
+  for (const [k, v] of Object.entries(vars)) { previos[k] = process.env[k]; process.env[k] = v; }
+  t.after(() => { for (const [k, v] of Object.entries(previos)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+}
+
+test('budget cap: the daily run is skipped, the idea is not marked and Telegram is notified', async (t) => {
+  const { avisos, llamadas, leerEstado } = entorno(t);
+  conEnv(t, { COSTES_MODO: 'cap', COSTES_TOPE_DIARIO_USD: '1000', COSTES_TOPE_TRABAJO_USD: '0.0001' });
+  fs.writeFileSync(scheduler.rutas.ideas.rutaCsv, 'nicho,idea_base,prioridad\nhistoria,imperios olvidados,1\n');
+  const r = await scheduler.ejecutarAhora('cron');
+  assert.equal(r.ok, false);
+  assert.match(r.motivo, /Presupuesto/);
+  assert.equal(llamadas.short.length, 0);
+  assert.equal(ideas.resumen(scheduler.rutas.ideas).usadas, 0);
+  assert.match(leerEstado().ultimaEjecucion.error, /^Presupuesto: tope por trabajo/);
+  assert.match(avisos[0], /omitido por presupuesto/);
+  assert.match(avisos[0], /no se marcó/);
+});
+
+test('SCHEDULER_PLATAFORMAS: validated list reaches the short params with the idea; invalid → failure notice', async (t) => {
+  const { avisos, llamadas } = entorno(t);
+  conEnv(t, { SCHEDULER_PLATAFORMAS: 'youtube_shorts, tiktok' });
+  fs.writeFileSync(scheduler.rutas.ideas.rutaCsv, 'nicho,idea_base,prioridad\nhistoria,imperios olvidados,1\n');
+  assert.equal((await scheduler.ejecutarAhora('manual')).ok, true);
+  const p = llamadas.short[0];
+  assert.deepEqual(p.plataformas, ['youtube_shorts', 'tiktok']);
+  assert.equal(p.ideaScheduler.nicho, 'historia');
+  assert.match(p.ideaScheduler.clave, /^[0-9a-f]{16}$/);
+
+  assert.deepEqual(scheduler.plataformasScheduler(''), ['youtube_shorts']);
+  assert.throws(() => scheduler.plataformasScheduler('vine'), /SCHEDULER_PLATAFORMAS inválido/);
+  process.env.SCHEDULER_PLATAFORMAS = 'vine';
+  fs.writeFileSync(scheduler.rutas.ideas.rutaCsv, 'nicho,idea_base,prioridad\nhistoria,otra idea,1\n');
+  const r = await scheduler.ejecutarAhora('manual');
+  assert.equal(r.ok, false);
+  assert.equal(llamadas.short.length, 1);
+  assert.ok(avisos.some(a => /SCHEDULER_PLATAFORMAS/.test(a)));
+});
+
+test('a QA block is reported to Telegram as such and keeps the idea', async (t) => {
+  const { avisos } = entorno(t);
+  fs.writeFileSync(scheduler.rutas.ideas.rutaCsv, 'nicho,idea_base,prioridad\nhistoria,imperios olvidados,1\n');
+  pipelineShort.ejecutar = async () => { throw Object.assign(new Error('QA del video bloqueó la entrega: Audio en silencio'), { code: 'QA_VIDEO' }); };
+  const r = await scheduler.ejecutarAhora('cron');
+  assert.equal(r.ok, false);
+  assert.equal(ideas.resumen(scheduler.rutas.ideas).usadas, 0);
+  assert.match(avisos.at(-1), /el QA bloqueó el video automático/);
+  assert.match(avisos.at(-1), /Audio en silencio/);
+});
+
+test('a scheduled short finished through an HTTP resume marks its idea; fresh runs and foreign shorts do not', (t) => {
+  entorno(t);
+  fs.writeFileSync(scheduler.rutas.ideas.rutaCsv, 'nicho,idea_base,prioridad\nhistoria,imperios olvidados,1\n');
+  const idea = ideas.seleccionarIdea(scheduler.rutas.ideas);
+  const params = { id: 'x', ideaScheduler: { clave: idea.clave, nicho: idea.nicho } };
+  assert.equal(scheduler.marcarIdeaReanudada({}, { params, reanudado: false }), false);
+  assert.equal(scheduler.marcarIdeaReanudada({}, { params: { id: 'y' }, reanudado: true }), false);
+  assert.equal(ideas.resumen(scheduler.rutas.ideas).usadas, 0);
+  assert.equal(scheduler.marcarIdeaReanudada({}, { params, reanudado: true }), true);
+  assert.equal(ideas.resumen(scheduler.rutas.ideas).usadas, 1);
+});
+
+test('GET /scheduler/estado exposes costs (mode, caps, spend of the day)', (t) => {
+  entorno(t);
+  conEnv(t, { COSTES_MODO: 'warn', COSTES_TOPE_DIARIO_USD: '7', COSTES_TOPE_TRABAJO_USD: '1.5' });
+  const { costes: c } = scheduler.estado();
+  assert.equal(c.modo, 'warn');
+  assert.equal(c.topeDiarioUsd, 7);
+  assert.equal(c.topeTrabajoUsd, 1.5);
+  assert.equal(typeof c.gastoDelDia, 'number');
 });

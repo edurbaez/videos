@@ -17,9 +17,10 @@ const { DIR_LARGO } = require('../utils/archivos');
 
 const llamadas = {};
 const contar = nombre => { llamadas[nombre] = (llamadas[nombre] || 0) + 1; };
-const reiniciar = () => { for (const k of Object.keys(llamadas)) delete llamadas[k]; fallos.render = 0; fallos.youtube = 0; };
-const fallos = { render: 0, youtube: 0 };
+const reiniciar = () => { for (const k of Object.keys(llamadas)) delete llamadas[k]; fallos.render = 0; fallos.youtube = 0; fallos.modelo = 0; };
+const fallos = { render: 0, youtube: 0, modelo: 0 };
 let escenasPedidas = [];
+let imagenPedida = null;
 
 guionLargo.generarGuionLargo = async (opciones, onSeccion) => {
   contar('guion');
@@ -45,8 +46,10 @@ escenasLargo.dirigirArte = async (escenas) => {
   escenas.forEach(e => { e.prompt = `prompt ${e.n}`; e.textoPantalla = `texto ${e.n}`; });
   return { estilo: 'flat', personajes: '' };
 };
-escenasLargo.generarImagenesEscenas = async (escenas, guia, { dir }, onProgreso) => {
+escenasLargo.generarImagenesEscenas = async (escenas, guia, { dir, apiImagen, modeloImagen }, onProgreso) => {
   contar('imagenes');
+  imagenPedida = { apiImagen, modeloImagen };
+  if (fallos.modelo > 0) { fallos.modelo--; throw Object.assign(new Error('modelo retirado'), { code: 'MODELO_IMAGEN' }); }
   escenasPedidas = escenas.map(e => e.n);
   fs.mkdirSync(dir, { recursive: true });
   escenas.forEach((e, i) => {
@@ -68,7 +71,17 @@ yt.subirVideo = async () => {
   if (fallos.youtube > 0) { fallos.youtube--; throw new Error('cuota'); }
   return { url: 'https://youtu.be/abc' };
 };
-historial.guardarEntrada = () => contar('historial');
+let ultimaEntrada = null;
+historial.guardarEntrada = e => { contar('historial'); ultimaEntrada = e; };
+const qaSrv = require('../services/qaVideo');
+const costes = require('../services/costes');
+costes.configurarArchivoCostes(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'costes-largo-')), 'costes.json'));
+delete process.env.QA_VIDEO;
+delete process.env.QA_VIDEO_ESTRICTO;
+delete process.env.COSTES_MODO;
+let resultadoQa = { ok: true, errores: [], avisos: [] };
+let ultimoEsperadoQa = null;
+qaSrv.verificarVideo = async (ruta, esperado) => { ultimoEsperadoQa = esperado; return resultadoQa; };
 
 const pipeline = require('../pipelines/largo');
 
@@ -150,6 +163,35 @@ test('failed upload leaves youtube pending; resuming only retries the upload', a
   assert.equal(final.youtubeUrl, 'https://youtu.be/abc');
   assert.ok(!pipeline.listarArchivos().some(it => it.id === id && it.reanudable));
   assert.match(pipeline.motivoNoReanudable(final), /finalizado/);
+});
+
+test('a missing image model aborts with its reason; resuming migrates the retired model and keeps script and audio', async (t) => {
+  reiniciar();
+  const id = nuevoId(t);
+  fallos.modelo = 1;
+  const emit = grabador();
+  await assert.rejects(pipeline.ejecutarSinCola(params(id), emit), { code: 'MODELO_IMAGEN' });
+  assert.deepEqual(emit.de('pipeline_error'), { mensaje: 'modelo retirado', codigo: 'MODELO_IMAGEN' });
+  assert.equal(pipeline.cargarEstado(id).params.modeloImagen, 'gpt-image-1-mini');
+
+  reiniciar();
+  await pipeline.reanudar(id, grabador());
+  assert.deepEqual(imagenPedida, { apiImagen: 'google', modeloImagen: 'gemini-2.5-flash-image' });
+  assert.equal(llamadas.guion, undefined);
+  assert.equal(llamadas.audio, undefined);
+  assert.equal(pipeline.cargarEstado(id).params.apiImagen, 'google');
+});
+
+test('a missing image model aborts even when some images were already on disk', async (t) => {
+  reiniciar();
+  const id = nuevoId(t);
+  fallos.modelo = 2;
+  await assert.rejects(pipeline.ejecutarSinCola(params(id), grabador()));
+  const dir = path.join(DIR_LARGO, `${id}-img`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'escena-001.png'), 'png');
+  await assert.rejects(pipeline.reanudar(id, grabador()), { code: 'MODELO_IMAGEN' });
+  assert.equal(llamadas.video, undefined);
 });
 
 test('a missing file redoes its stage and every later one, but not the script', async (t) => {
@@ -286,4 +328,33 @@ test('retencion deletes a job all together or not at all', (t) => {
   assert.equal(r.borrados, 2);
   for (const p of [...viejosA, estadoA]) assert.ok(fs.existsSync(p), p);
   for (const p of viejosB) assert.equal(fs.existsSync(p), false, p);
+});
+
+test('QA bloquear: no upload, video dropped from the checkpoint; resume re-renders and uploads', async (t) => {
+  process.env.QA_VIDEO_ESTRICTO = 'true';
+  t.after(() => { delete process.env.QA_VIDEO_ESTRICTO; resultadoQa = { ok: true, errores: [], avisos: [] }; });
+  reiniciar();
+  const id = nuevoId(t);
+  resultadoQa = { ok: false, errores: ['Resolución 1280x720, se esperaba 1920x1080'], avisos: [] };
+  const p = params(id, { youtube: { subirYoutube: true, canalYoutube: 'c1', privacidadYoutube: 'private', publicarYoutubeEn: null } });
+  const emit1 = grabador();
+  await assert.rejects(pipeline.ejecutar(p, emit1), err => err.code === 'QA_VIDEO');
+  assert.equal(llamadas.youtube, undefined);
+  assert.deepEqual({ ancho: ultimoEsperadoQa.ancho, alto: ultimoEsperadoQa.alto, duracionAudio: ultimoEsperadoQa.duracionAudio },
+    { ancho: 1920, alto: 1080, duracionAudio: 60 });
+  const estado = pipeline.cargarEstado(id);
+  assert.deepEqual(estado.etapas, ['guion', 'audio', 'escenas', 'imagenes']);
+  assert.equal(estado.qa.ok, false);
+  assert.equal(estado.error.etapa, 'video');
+
+  resultadoQa = { ok: true, errores: [], avisos: [] };
+  reiniciar();
+  const emit2 = grabador();
+  const meta = await pipeline.reanudar(id, emit2);
+  assert.deepEqual(llamadas, { video: 1, youtube: 1, historial: 1 });
+  assert.equal(meta.qa.ok, true);
+  assert.equal(meta.costeUsd, 0);
+  assert.equal(ultimaEntrada.costeUsd, 0);
+  assert.equal(pipeline.cargarEstado(id).costeUsd, 0);
+  assert.deepEqual(emit2.de('costes'), { totalUsd: 0, porServicio: {} });
 });

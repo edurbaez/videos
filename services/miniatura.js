@@ -93,23 +93,23 @@ function partirTitulo(titulo, { maxLineas = 3, minAncho = 14, maxAncho = 24 } = 
  * Builds the filter_complex. Text and font are referenced only by fixed relative file names
  * (linea1.txt…, fuente.ttf) resolved in the temp working dir, so no user text ever reaches the filtergraph.
  */
-function construirFiltro({ ancho, alto, lineas, conFuente, extFuente = '.ttf' }) {
+function construirFiltro({ ancho, alto, lineas, conFuente, extFuente = '.ttf', destacado = false }) {
   const vertical = alto > ancho;
   const margen   = Math.round(ancho * 0.05);
   const maxChars = Math.max(...lineas.map(l => l.length), 1);
   const fontsize = Math.max(28, Math.min(
-    Math.round(vertical ? alto * 0.075 : alto * 0.15),
-    Math.floor((ancho - 2 * margen) / (maxChars * 0.6)),
+    Math.round(alto * (vertical ? 0.075 : 0.15) * (destacado ? 1.15 : 1)),
+    Math.floor((ancho - 2 * margen) / (maxChars * (destacado ? 0.74 : 0.6))),
   ));
   const interlinea = Math.round(fontsize * 1.12);
-  // Baseline of the last line; y_align=baseline keeps spacing even regardless of accents/descenders
-  const base       = vertical ? Math.round(alto * 0.8) : alto - Math.round(margen * 1.8);
+  // Short text sits low so it does not cover the face. Baseline of the last line; y_align=baseline keeps spacing even regardless of accents/descenders
+  const base       = vertical ? Math.round(alto * 0.8) : alto - Math.round(margen * (destacado ? 1.3 : 1.8));
   const borde      = Math.max(3, Math.round(fontsize * 0.07));
   const sombra     = Math.max(2, Math.round(fontsize * 0.05));
 
   const fondo = `[0:v]scale=${ancho}:${alto}:force_original_aspect_ratio=increase,crop=${ancho}:${alto},setsar=1,` +
-    'eq=brightness=-0.06:saturation=1.08,format=rgba[fondo]';
-  const inicioGrad = vertical ? 0.45 : 0.3;
+    `eq=${destacado ? 'brightness=0.05:contrast=1.08:saturation=1.2' : 'brightness=-0.06:saturation=1.08'},format=rgba[fondo]`;
+  const inicioGrad = vertical || destacado ? 0.45 : 0.3;
   const degradado = `color=c=black:s=${ancho}x${alto}:d=1,format=rgba,` +
     `geq=r=0:g=0:b=0:a='235*pow(clip((Y-H*${inicioGrad})/(H*${1 - inicioGrad}),0,1),1.2)'[grad]`;
 
@@ -126,7 +126,8 @@ function construirFiltro({ ancho, alto, lineas, conFuente, extFuente = '.ttf' })
       `shadowx=${sombra}`,
       `shadowy=${sombra}`,
       'shadowcolor=black@0.6',
-      'x=(w-text_w)/2',
+      // Left-aligned short text leaves the bottom-right corner free for YouTube's duration badge
+      destacado ? `x=${margen}` : 'x=(w-text_w)/2',
       'y_align=baseline',
       `y=${y}`,
     ].filter(Boolean).join(':');
@@ -152,10 +153,10 @@ function ejecutarFFmpegEn(cwd, args) {
 
 /**
  * Renders a YouTube thumbnail: cover-cropped background, darkened bottom gradient and a big
- * bordered title in up to 3 lines. Output is a JPG under 2 MB (quality is lowered if needed).
+ * bordered title in up to 3 lines, or `texto` (a few words, bigger, left-aligned, brighter image) when given. Output is a JPG under 2 MB (quality is lowered if needed).
  * @returns {Promise<string>} absolute path of the thumbnail
  */
-async function generarMiniatura({ imagenFondo, titulo, rutaDestino, orientacion = 'horizontal' }) {
+async function generarMiniatura({ imagenFondo, titulo, texto = null, rutaDestino, orientacion = 'horizontal' }) {
   const dims = DIMENSIONES[orientacion];
   if (!dims) throw new Error(`Orientación de miniatura inválida: "${orientacion}".`);
   if (typeof imagenFondo !== 'string' || !fs.statSync(imagenFondo, { throwIfNoEntry: false })?.isFile()) {
@@ -164,7 +165,9 @@ async function generarMiniatura({ imagenFondo, titulo, rutaDestino, orientacion 
   if (typeof rutaDestino !== 'string' || !/\.jpe?g$/i.test(rutaDestino)) {
     throw new Error('rutaDestino de la miniatura debe terminar en .jpg o .jpeg.');
   }
-  const lineas = partirTitulo(String(titulo ?? '').toLocaleUpperCase());
+  const cortas = texto ? partirTitulo(String(texto).toLocaleUpperCase(), { maxLineas: 2, minAncho: 16, maxAncho: 20 }) : [];
+  const destacado = cortas.length > 0;
+  const lineas = destacado ? cortas : partirTitulo(String(titulo ?? '').toLocaleUpperCase());
   if (!lineas.length) throw new Error('Título vacío para la miniatura.');
 
   // cwd changes for FFmpeg, so every path passed as an argument must be absolute
@@ -180,7 +183,7 @@ async function generarMiniatura({ imagenFondo, titulo, rutaDestino, orientacion 
     if (fuente) fs.copyFileSync(fuente, path.join(dirTmp, `fuente${extFuente}`));
     else console.warn(`[${ts()}] [Miniatura] Sin fuente TTF/OTF local; FFmpeg usará la fuente por defecto.`);
 
-    const filtro = construirFiltro({ ...dims, lineas, conFuente: Boolean(fuente), extFuente });
+    const filtro = construirFiltro({ ...dims, lineas, conFuente: Boolean(fuente), extFuente, destacado });
     for (const q of CALIDADES_JPG) {
       await ejecutarFFmpegEn(dirTmp, [
         '-hide_banner', '-loglevel', 'error', '-y',

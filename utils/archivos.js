@@ -44,6 +44,17 @@ function rutaVideo(id) {
   return path.join(DIR_VIDEOS, `video-${id}.mp4`);
 }
 
+const RE_PLATAFORMA = /^[a-z][a-z0-9_]{0,39}$/;
+const plataformaSegura = plataforma => {
+  if (typeof plataforma !== 'string' || !RE_PLATAFORMA.test(plataforma)) throw new Error('Id de plataforma inválido.');
+  return plataforma;
+};
+
+/** Absolute path of a short exported for another platform (next to the main video) */
+function rutaVideoPlataforma(id, plataforma) {
+  return path.join(DIR_VIDEOS, `video-${id}-${plataformaSegura(plataforma)}.mp4`);
+}
+
 /** Retorna la ruta absoluta del archivo SRT de subtítulos para un ID dado */
 function rutaSubtitulo(id) {
   return path.join(DIR_SUBTITULOS, `subtitulo-${id}.srt`);
@@ -60,6 +71,7 @@ const urlAudio     = id => `/output/audios/audio-${id}.mp3`;
 const urlImagen    = (id, n) => `/output/imagenes/imagen-${id}-${n}.png`;
 const urlVideo     = id => `/output/videos/video-${id}.mp4`;
 const urlCurso     = nombre => `/output/curso/${nombre}`;
+const urlVideoPlataforma = (id, plataforma) => `/output/videos/video-${id}-${plataformaSegura(plataforma)}.mp4`;
 
 const INTENTOS_RENAME = 5;
 const esperaSync = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -91,8 +103,8 @@ function escribirJsonAtomico(ruta, datos) {
 }
 
 module.exports = {
-  crearCarpetas, rutaGuion, rutaAudio, rutaImagen, rutaVideo, rutaSubtitulo,
-  urlDeRuta, urlAudio, urlImagen, urlVideo, urlCurso,
+  crearCarpetas, rutaGuion, rutaAudio, rutaImagen, rutaVideo, rutaVideoPlataforma, rutaSubtitulo,
+  urlDeRuta, urlAudio, urlImagen, urlVideo, urlVideoPlataforma, urlCurso,
   escribirAtomico, escribirJsonAtomico,
   DIR_IMAGENES, DIR_REFERENCIAS, DIR_CURSO, DIR_LARGO,
 };

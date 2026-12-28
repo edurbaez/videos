@@ -576,15 +576,14 @@
           <div>
             <label for="api-imagen" style="margin-bottom:6px;">API de imágenes</label>
             <select id="api-imagen" onchange="actualizarModeloImagen()">
-              <option value="openai" selected>OpenAI</option>
-              <option value="google">Google Imagen</option>
+              <option value="google" selected>Google Gemini Image — Económico</option>
+              <option value="openai">OpenAI</option>
             </select>
           </div>
-          <div id="modelo-imagen-wrap">
+          <div id="modelo-imagen-wrap" style="display:none;">
             <label for="modelo-imagen" style="margin-bottom:6px;">Modelo de imagen</label>
             <select id="modelo-imagen">
               <option value="gpt-image-2" >gpt-image-2 — Potente</option>
-              <option value="gpt-image-1-mini" selected>gpt-image-1-mini — Económico</option>
             </select>
           </div>
         </div>
@@ -688,6 +687,15 @@
       <span id="estado-texto">Iniciando...</span>
     </div>
     <div class="log-wrap" id="log-wrap"></div>
+  </div>
+
+  <!-- ── Pendientes de reanudar ──────────────────────────────────────────── -->
+  <div class="card" id="reanudables-box" style="display:none">
+    <div class="section-header">
+      <span class="section-title">Pendientes de reanudar</span>
+      <button class="refresh-btn" onclick="cargarReanudables()">↻ Actualizar</button>
+    </div>
+    <div id="lista-reanudables"></div>
   </div>
 
   <!-- ── Lista de archivos ───────────────────────────────────────────────── -->
@@ -961,18 +969,7 @@ Script to revise:
 
   function actualizarModeloImagen() {
     const api   = document.getElementById('api-imagen').value;
-    const wrap  = document.getElementById('modelo-imagen-wrap');
-    const sel   = document.getElementById('modelo-imagen');
-    if (api === 'google') {
-      wrap.style.display = 'none';
-    } else {
-      wrap.style.display = '';
-      // Restaurar opciones OpenAI si se cambió
-      if (!sel.querySelector('option[value="gpt-image-2"]')) {
-        sel.innerHTML = '<option value="gpt-image-2">gpt-image-2 — Potente</option>'
-                      + '<option value="gpt-image-1-mini" selected>gpt-image-1-mini — Económico</option>';
-      }
-    }
+    document.getElementById('modelo-imagen-wrap').style.display = api === 'google' ? 'none' : '';
   }
 
   function seleccionarGenero(g) {
@@ -1075,102 +1072,166 @@ Script to revise:
       logLine(`Pipeline iniciado (id: ${id.slice(-8)})`, 'hi');
 
       // 2. Abrir SSE
-      await new Promise((resolve, reject) => {
-        const sse = new EventSource(`/curso/progreso/${id}`);
-        sseRef = sse;
-
-        sse.addEventListener('progreso', e => {
-          const d = JSON.parse(e.data);
-          logLine(`Paso ${d.paso}: ${d.mensaje}`);
-          setBadge('generando', d.mensaje);
-        });
-
-        sse.addEventListener('guion_listo', e => {
-          const d = JSON.parse(e.data);
-          logLine(`Borrador generado (${d.guion.length} chars) — humanizando...`, 'hi');
-        });
-
-        sse.addEventListener('revision_lista', e => {
-          const d = JSON.parse(e.data);
-          logLine(`Guion humanizado → audio${d.numero}.txt (${d.guion.length} chars)`, 'ok');
-        });
-
-        sse.addEventListener('audio_listo', e => {
-          const d = JSON.parse(e.data);
-          logLine(`Audio listo → audio${d.numero}.mp3 (voz: ${d.nombreVoz})`, 'ok');
-        });
-
-        sse.addEventListener('imagen_lista', e => {
-          const d = JSON.parse(e.data);
-          logLine(`Imagen ${d.n}/${d.total} generada`, 'ok');
-        });
-
-        sse.addEventListener('video_listo', e => {
-          const d = JSON.parse(e.data);
-          logLine(`Video listo → video${d.numero}.mp4`, 'ok');
-        });
-
-        sse.addEventListener('youtube_metadatos', e => {
-          const d = JSON.parse(e.data);
-          logLine(`YouTube: título generado → "${d.titulo}"`, 'hi');
-        });
-
-        sse.addEventListener('youtube_subiendo', () => {
-          logLine('YouTube: subiendo video...', 'hi');
-          setBadge('generando', 'Subiendo a YouTube...');
-        });
-
-        sse.addEventListener('youtube_listo', e => {
-          const d = JSON.parse(e.data);
-          logLine(`YouTube: publicado → ${d.url}`, 'ok');
-        });
-
-        sse.addEventListener('youtube_error', e => {
-          const d = JSON.parse(e.data);
-          logLine(`YouTube ERROR: ${d.mensaje}`, 'err');
-        });
-
-        sse.addEventListener('finalizado', e => {
-          const d = JSON.parse(e.data);
-          const archivos = d.video
-            ? `audio${d.numero}.txt + audio${d.numero}.mp3 + video${d.numero}.mp4`
-            : `audio${d.numero}.txt + audio${d.numero}.mp3`;
-          logLine(`Completado: ${archivos}`, 'ok');
-          if (d.youtubeUrl) logLine(`YouTube: ${d.youtubeUrl}`, 'ok');
-          setBadge('ok', `#${d.numero} generado`);
-          sse.close();
-          resolve(d);
-        });
-
-        // Error emitido por el servidor (evento nombrado 'pipeline_error')
-        sse.addEventListener('pipeline_error', e => {
-          let msg = 'Error desconocido';
-          try { msg = JSON.parse(e.data).mensaje; } catch {}
-          logLine(`ERROR: ${msg}`, 'err');
-          setBadge('error', 'Error en el pipeline');
-          sse.close();
-          reject(new Error(msg));
-        });
-
-        // Error nativo de conexión SSE (corte de red, servidor caído, etc.)
-        sse.onerror = (e) => {
-          if (sse.readyState === EventSource.CLOSED) return;
-          logLine('Conexión SSE interrumpida (revisa la consola del servidor)', 'err');
-          setBadge('error', 'Conexión interrumpida');
-          sse.close();
-          reject(new Error('SSE connection lost'));
-        };
-      });
+      await escucharCurso(id, sse => { sseRef = sse; });
 
       // 3. Refrescar lista
       await cargarArchivos();
+      cargarReanudables();
 
+    } catch (err) {
+      if (sseRef) sseRef.close();
+      logLine(err.message, 'err');
+      setBadge('error', err.message);
+      cargarReanudables();
+    } finally {
+      document.getElementById('btn-generar').disabled = false;
+    }
+  }
+
+  /** Streams a course job's SSE into the log; resolves with the final payload. */
+  function escucharCurso(id, onAbierto = () => {}) {
+    return new Promise((resolve, reject) => {
+      const sse = new EventSource(`/curso/progreso/${id}`);
+      onAbierto(sse);
+
+      sse.addEventListener('progreso', e => {
+        const d = JSON.parse(e.data);
+        logLine(`Paso ${d.paso}: ${d.mensaje}`);
+        setBadge('generando', d.mensaje);
+      });
+
+      sse.addEventListener('guion_listo', e => {
+        const d = JSON.parse(e.data);
+        logLine(`Borrador generado (${d.guion.length} chars) — humanizando...`, 'hi');
+      });
+
+      sse.addEventListener('revision_lista', e => {
+        const d = JSON.parse(e.data);
+        logLine(`Guion humanizado → audio${d.numero}.txt (${d.guion.length} chars)`, 'ok');
+      });
+
+      sse.addEventListener('audio_listo', e => {
+        const d = JSON.parse(e.data);
+        logLine(`Audio listo → audio${d.numero}.mp3 (voz: ${d.nombreVoz})`, 'ok');
+      });
+
+      sse.addEventListener('imagen_lista', e => {
+        const d = JSON.parse(e.data);
+        logLine(`Imagen ${d.n}/${d.total} generada`, 'ok');
+      });
+
+      sse.addEventListener('video_listo', e => {
+        const d = JSON.parse(e.data);
+        logLine(`Video listo → video${d.numero}.mp4`, 'ok');
+      });
+
+      sse.addEventListener('youtube_metadatos', e => {
+        const d = JSON.parse(e.data);
+        logLine(`YouTube: título generado → "${d.titulo}"`, 'hi');
+      });
+
+      sse.addEventListener('youtube_subiendo', () => {
+        logLine('YouTube: subiendo video...', 'hi');
+        setBadge('generando', 'Subiendo a YouTube...');
+      });
+
+      sse.addEventListener('youtube_listo', e => {
+        const d = JSON.parse(e.data);
+        logLine(`YouTube: publicado → ${d.url}`, 'ok');
+      });
+
+      sse.addEventListener('youtube_error', e => {
+        const d = JSON.parse(e.data);
+        logLine(`YouTube ERROR: ${d.mensaje}`, 'err');
+      });
+
+      sse.addEventListener('finalizado', e => {
+        const d = JSON.parse(e.data);
+        const archivos = d.video
+          ? `audio${d.numero}.txt + audio${d.numero}.mp3 + video${d.numero}.mp4`
+          : `audio${d.numero}.txt + audio${d.numero}.mp3`;
+        logLine(`Completado: ${archivos}`, 'ok');
+        if (d.youtubeUrl) logLine(`YouTube: ${d.youtubeUrl}`, 'ok');
+        setBadge('ok', `#${d.numero} generado`);
+        sse.close();
+        resolve(d);
+      });
+
+      // Error emitido por el servidor (evento nombrado 'pipeline_error')
+      sse.addEventListener('pipeline_error', e => {
+        let msg = 'Error desconocido';
+        try { msg = JSON.parse(e.data).mensaje; } catch {}
+        logLine(`ERROR: ${msg}`, 'err');
+        setBadge('error', 'Error en el pipeline');
+        sse.close();
+        reject(new Error(msg));
+      });
+
+      // Error nativo de conexión SSE (corte de red, servidor caído, etc.)
+      sse.onerror = (e) => {
+        if (sse.readyState === EventSource.CLOSED) return;
+        logLine('Conexión SSE interrumpida (revisa la consola del servidor)', 'err');
+        setBadge('error', 'Conexión interrumpida');
+        sse.close();
+        reject(new Error('SSE connection lost'));
+      };
+    });
+  }
+
+  // ── Reanudables ──────────────────────────────────────────────────────────
+  const ETAPAS_CURSO = { guion: 'guion', audio: 'audio', escenas: 'escenas', imagenes: 'imágenes', video: 'video', youtube: 'YouTube', finalizado: 'cierre' };
+
+  async function cargarReanudables() {
+    const card = document.getElementById('reanudables-box');
+    const cont = document.getElementById('lista-reanudables');
+    try {
+      const lista = await (await fetch('/curso/reanudables')).json();
+      card.style.display = lista.length ? 'block' : 'none';
+      cont.innerHTML = '';
+      lista.forEach(it => {
+        const fila = document.createElement('div');
+        fila.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--border);';
+        const info = document.createElement('div');
+        info.style.cssText = 'font-size:.88rem;min-width:0;';
+        info.textContent = `${it.tema} · ${it.idioma}/${it.nivel} · ${it.modo} · pendiente: ${ETAPAS_CURSO[it.etapaPendiente] || it.etapaPendiente}${it.error ? ' · ' + it.error : ''}`;
+        const b = document.createElement('button');
+        b.className = 'refresh-btn';
+        b.textContent = it.enCurso ? 'En curso...' : 'Reanudar';
+        b.disabled = !it.reanudable;
+        b.addEventListener('click', () => reanudarCurso(it.id, b));
+        fila.appendChild(info); fila.appendChild(b);
+        cont.appendChild(fila);
+      });
+    } catch {
+      card.style.display = 'none';
+    }
+  }
+
+  async function reanudarCurso(id, b) {
+    b.disabled = true; b.textContent = 'Reanudando...';
+    document.getElementById('progreso-box').style.display = 'block';
+    document.getElementById('log-wrap').innerHTML = '';
+    setBadge('generando', 'Reanudando...');
+    document.getElementById('btn-generar').disabled = true;
+    let sseRef = null;
+    try {
+      const resp = await fetch(`/curso/reanudar/${encodeURIComponent(id)}`, { method: 'POST' });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ error: resp.statusText }));
+        throw new Error(err.error || resp.statusText);
+      }
+      const { etapaPendiente } = await resp.json();
+      logLine(`Reanudando (id: ${id.slice(-8)}) desde: ${ETAPAS_CURSO[etapaPendiente] || etapaPendiente}`, 'hi');
+      b.textContent = 'En curso...';
+      await escucharCurso(id, sse => { sseRef = sse; });
+      await cargarArchivos();
     } catch (err) {
       if (sseRef) sseRef.close();
       logLine(err.message, 'err');
       setBadge('error', err.message);
     } finally {
       document.getElementById('btn-generar').disabled = false;
+      cargarReanudables();
     }
   }
 
@@ -1307,6 +1368,7 @@ Script to revise:
 
   // ── Inicialización ───────────────────────────────────────────────────────
   cargarArchivos();
+  cargarReanudables();
 </script>
 </body>
 </html>

@@ -5,6 +5,8 @@ const { normalizarToken } = require('./alineacion');
 
 const FPS = 25;
 const INTRO_SEG = 4.5;
+// The motivation opening is a corner title over the first image: shorter, the hook is being spoken
+const INTRO_POR_TEMA = { motivacion: 3.5 };
 const CAPITULO_SEG = 3;
 const SEPARACION_TARJETAS = 0.4;
 const MAX_CHARS_FRASE = 78;
@@ -292,7 +294,7 @@ function construirLineaTiempo({ titulo, secciones = [], capitulos = [], segmento
   const tema = typeof perfil?.id === 'string' && /^[a-z0-9_-]{1,40}$/.test(perfil.id) ? perfil.id : 'idiomas';
 
   const caps = lims.map((l, s) => ({ n: s + 1, titulo: corto(secciones[s]?.titulo ?? capitulos[s]?.titulo ?? '', 70), inicio: r2(l.inicio) }));
-  const intro = { inicio: 0, fin: r2(Math.min(INTRO_SEG, dur)) };
+  const intro = { inicio: 0, fin: r2(Math.min(INTRO_POR_TEMA[tema] ?? INTRO_SEG, dur)) };
 
   // "Principle N" title cards replace the generic chapter card of their section (section 0: right after the intro)
   const principios = [];

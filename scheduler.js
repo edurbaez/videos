@@ -17,6 +17,8 @@ const telegram = require('./services/telegram');
 const { limpiarOutput, diasRetencion } = require('./services/retencion');
 const pipelineShort = require('./pipelines/short');
 const pipelineLargo = require('./pipelines/largo');
+const costes = require('./services/costes');
+const { validarPlataformas } = require('./utils/plataformas');
 
 // Mutable so tests can point state, tasks and idea files to a temp dir
 const rutas = {
@@ -48,6 +50,16 @@ const config = () => ({
   cron: process.env.SCHEDULER_CRON || '0 9 * * *',
   tz: process.env.SCHEDULER_TZ || 'America/Mexico_City',
 });
+
+/** SCHEDULER_PLATAFORMAS (comma list) validated like a request; throws a readable Error when invalid. */
+function plataformasScheduler(valor = process.env.SCHEDULER_PLATAFORMAS) {
+  const lista = String(valor || '').split(',').map(s => s.trim()).filter(Boolean);
+  try {
+    return validarPlataformas(lista);
+  } catch (err) {
+    throw new Error(`SCHEDULER_PLATAFORMAS inválido: ${err.message}`);
+  }
+}
 
 let tareasCargadas = null; // { origen, tareas, errores }
 const trabajos = new Map(); // id → node-cron task
@@ -311,8 +323,8 @@ function construirParamsLargo({ id = 'largo-' + uuidv4(), idea, largo, youtube }
     tts: largo.tts,
     modo: 'video',
     palabras: '',
-    apiImagen: 'openai',
-    modeloImagen: seg.MODELO_IMAGEN_OPENAI_ECONOMICO,
+    apiImagen: 'google',
+    modeloImagen: seg.MODELO_IMAGEN_GOOGLE_DEFAULT,
     youtube,
   });
 }
@@ -334,9 +346,13 @@ async function prepararShort(tarea, tz) {
     canal: idea.canal || tarea.canal || nichoConfig.youtube?.canal || null, privacidad: tarea.privacidad, horarios, tz,
   });
   const id = uuidv4();
-  const params = pipelineShort.construirParams({ id, tema: idea.idea_base, nicho: idea.nicho, nichoConfig, contexto: contexto || null, youtube });
+  const params = pipelineShort.construirParams({
+    id, tema: idea.idea_base, nicho: idea.nicho, nichoConfig, contexto: contexto || null, youtube,
+    plataformas: plataformasScheduler(), ideaScheduler: { clave: idea.clave, nicho: idea.nicho },
+  });
   return {
     id, idea, youtube, aviso,
+    estimadoUsd: typeof pipelineShort.estimarCoste === 'function' ? pipelineShort.estimarCoste(params) : 0,
     titulo: nichoConfig.nombre,
     texto: idea.idea_base,
     log: `nicho=${idea.nicho} idea="${idea.idea_base}" tendencia=${contexto ? `"${contexto}"` : 'no'}`,
@@ -392,6 +408,14 @@ async function ejecutarTarea(tarea, origen = 'cron') {
 
     const { id, youtube, aviso } = prep;
     if (aviso) console.warn(`[${ts()}] Scheduler: ${aviso}`);
+
+    const presupuesto = costes.verificarPresupuesto({ estimadoUsd: prep.estimadoUsd || 0 });
+    if (!presupuesto.ok) {
+      console.warn(`[${ts()}] Scheduler: tarea ${tarea.id} omitida por presupuesto: ${presupuesto.motivo}`);
+      guardarEstadoTarea(tarea.id, { ultimaEjecucion: { ...base, fecha: new Date().toISOString(), ok: false, id, ...prep.datos, error: `Presupuesto: ${presupuesto.motivo}` } });
+      await avisar(`⚠️ Scheduler (${etiqueta}): video automático omitido por presupuesto (${presupuesto.motivo}).\nIdea: ${prep.texto}\nLa idea no se marcó como usada.`);
+      return { ok: false, motivo: `Presupuesto excedido: ${presupuesto.motivo}`, id };
+    }
     console.log(`\n[${ts()}] === SCHEDULER (${origen}) tarea=${tarea.id} tipo=${tarea.tipo} id=${id} ${prep.log} youtube=${youtube.canalYoutube || 'no'}${youtube.publicarYoutubeEn ? ` publicar=${youtube.publicarYoutubeEn}` : ''} ===`);
 
     const resultado = await prep.ejecutar(emisorLog(id));
@@ -415,7 +439,9 @@ async function ejecutarTarea(tarea, origen = 'cron') {
     } catch (errEstado) {
       console.error(`[${ts()}] Scheduler: no se pudo guardar el estado: ${errEstado.message}`);
     }
-    await avisar(`⚠️ Scheduler (${etiqueta}): falló el video automático${prep?.texto ? ` (${prep.texto})` : ''}.\nError: ${mensaje.slice(0, 500)}\nLa idea no se marcó como usada.`);
+    const titulo = err?.code === 'QA_VIDEO' ? 'el QA bloqueó el video automático (no se publicó)'
+      : err?.code === 'PRESUPUESTO' ? 'video automático detenido por presupuesto' : 'falló el video automático';
+    await avisar(`⚠️ Scheduler (${etiqueta}): ${titulo}${prep?.texto ? ` (${prep.texto})` : ''}.\nError: ${mensaje.slice(0, 500)}\nLa idea no se marcó como usada.`);
     return { ok: false, motivo: mensaje, id: prep?.id };
   } finally {
     enCurso.delete(tarea.id);
@@ -523,8 +549,25 @@ function estado() {
     ideasLargo: ideas.resumenLargo(rutas.ideasLargo),
     retencionDias: diasRetencion(),
     cuotaYoutube: estadoCuota(),
+    costes: estadoCostes(),
   };
 }
+
+function estadoCostes() {
+  const { modo, topeDiario, topeTrabajo } = costes.configPresupuesto();
+  let gastoDelDia = null;
+  try { gastoDelDia = costes.gastoDelDia(); } catch {}
+  return { modo, gastoDelDia, topeDiarioUsd: topeDiario, topeTrabajoUsd: topeTrabajo };
+}
+
+/** A scheduled short that failed and was later finished through POST /reanudar/:id still marks its idea. */
+function marcarIdeaReanudada(resultado, { params, reanudado } = {}) {
+  if (!reanudado || !params?.ideaScheduler) return false;
+  ideas.marcarUsada(params.ideaScheduler, rutas.ideas);
+  console.log(`[${ts()}] Scheduler: idea del short ${params.id} marcada como usada tras reanudarlo.`);
+  return true;
+}
+if (typeof pipelineShort.alFinalizar === 'function') pipelineShort.alFinalizar(marcarIdeaReanudada);
 
 const tareaEnCurso = id => enCurso.has(id);
 
@@ -538,6 +581,6 @@ function _reiniciar() {
 module.exports = {
   iniciar, ejecutarAhora, ejecutarTarea, estado, recuperarPerdida, diaEn,
   listarTareas, tareaEnCurso, cargarTareas, validarTarea, calcularPublicacion, opcionesYoutube, construirParamsLargo,
-  perfilesLargoDisponibles,
+  perfilesLargoDisponibles, plataformasScheduler, marcarIdeaReanudada,
   rutas, dependencias, _reiniciar, ID_TAREA_DEFECTO,
 };

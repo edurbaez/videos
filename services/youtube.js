@@ -123,6 +123,12 @@ function listarCanalesConfig() {
 
 // ── Generación de metadatos con GPT-4o-mini ───────────────────────────────────
 
+// Title and thumbnail decide the click: they get the better model and the whole script
+const MODELO_PORTADA = 'gpt-4o';
+const MAX_CHARS_GUION = 40000;
+const MAX_PALABRAS_PORTADA = 4;
+const MAX_CHARS_PORTADA = 28;
+
 function gptMini(prompt, maxTokens = 200) {
   return chat({ model: 'gpt-4o-mini', prompt, temperature: 0.7, maxTokens });
 }
@@ -157,7 +163,7 @@ async function generarMetadatosYoutube(tema, guion, idioma, nivel, { esShort = t
 
 /**
  * Title, description and tags of a long video from its profile's youtube-*.txt prompts
- * (placeholders: tema, extracto, nivel, idioma, idioma_nombre, idioma_corto, tipo_video, nombre_nicho, tono).
+ * (placeholders: tema, extracto, guion (full script), nivel, idioma, idioma_nombre, idioma_corto, tipo_video, nombre_nicho, tono).
  * The 'idiomas' profile keeps using generarMetadatosYoutube (same prompts, same output).
  * @param {object} perfil - cargarPerfilLargo() result
  */
@@ -170,6 +176,7 @@ async function generarMetadatosLargo(tema, guion, perfil, { idioma = perfil.idio
     idioma_nombre: langName,
     idioma_corto:  langName.split(' ')[0],
     extracto:      guion.slice(0, 300),
+    guion:         guion.slice(0, MAX_CHARS_GUION),
     tipo_video:    'long-form video',
     nombre_nicho:  perfil.nombreNicho,
     tono:          perfil.tono,
@@ -177,12 +184,32 @@ async function generarMetadatosLargo(tema, guion, perfil, { idioma = perfil.idio
   const prompt = clave => renderPrompt(perfil.prompts[clave], vars).trim();
 
   const [titulo, descripcion, tagsRaw] = await Promise.all([
-    gptMini(prompt('youtubeTitulo'), 100),
+    chat({ model: MODELO_PORTADA, prompt: prompt('youtubeTitulo'), temperature: 0.7, maxTokens: 100 }),
     gptMini(prompt('youtubeDescripcion'), 600),
     gptMini(prompt('youtubeTags'), 200),
   ]);
   const tags = tagsRaw.split(',').map(t => t.trim().replace(/^#/, '')).filter(Boolean).slice(0, 14);
   return { titulo: titulo.trim().replace(/^["'«“]+|["'»”]+$/g, ''), descripcion: descripcion.trim(), tags };
+}
+
+/**
+ * Thumbnail text (≤4 words, complements the title) and the scene whose image fits it best.
+ * @param {{ n: number, prompt: string }[]} escenas - only scenes with their own image
+ * @returns {Promise<{ texto: string|null, escena: number|null } | null>} null when the profile has no thumbnail prompt
+ */
+async function elegirPortada(titulo, guion, escenas, perfil) {
+  if (!perfil.prompts.youtubeMiniatura || !escenas.length) return null;
+  const prompt = renderPrompt(perfil.prompts.youtubeMiniatura, {
+    titulo,
+    guion: guion.slice(0, MAX_CHARS_GUION),
+    escenas: escenas.map(e => `${e.n}. ${String(e.prompt || '').slice(0, 300)}`).join('\n'),
+    nombre_nicho: perfil.nombreNicho,
+  }).trim();
+  const r = JSON.parse(await chat({ model: MODELO_PORTADA, prompt, json: true, temperature: 0.7, maxTokens: 200 }));
+  const texto = typeof r.texto === 'string' ? r.texto.replace(/["'«»“”<>]/g, '').replace(/\s+/g, ' ').trim() : '';
+  const cabe = texto && texto.length <= MAX_CHARS_PORTADA && texto.split(' ').length <= MAX_PALABRAS_PORTADA;
+  const escena = escenas.find(e => e.n === Number(r.escena));
+  return { texto: cabe ? texto : null, escena: escena ? escena.n : null };
 }
 
 // ── Subida a YouTube ──────────────────────────────────────────────────────────
@@ -542,6 +569,7 @@ module.exports = {
   leerCanalesConfig,
   generarMetadatosYoutube,
   generarMetadatosLargo,
+  elegirPortada,
   generarMetadatosShorts,
   subirVideo,
   categoriaValida,
