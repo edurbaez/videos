@@ -19,7 +19,7 @@ Define:
 - Color palette: 4-6 named colors with their role, coherent across the whole video (e.g. deep teal shadows, warm amber highlights).
 - Composition rules, camera angles and the emotional range of the scenes (struggle, doubt, effort, breakthrough, calm strength).
 - Characters: {{personajes}}
-  Read the script first: the protagonist must match the gender, age, job and circumstances of the person whose story it tells. Never default to a man. State the gender explicitly.
+  Read the script first and list the cast: one entry per real story of the script (usually 2 or 3 people), never a merged person. Each lead must look clearly different from the others (age, build, hair, clothing colors) and must match the gender, age, job and circumstances of the person whose story it tells. Never default to a man. State the gender explicitly. "descripcion" covers only the body, hair and clothing: never a place, furniture, objects or an activity, because it is added to every image of that person. Do not say in "estilo" who appears in the images.
 
 Rules:
 - Written in English, as direct instructions to an image model.
@@ -27,6 +27,6 @@ Rules:
 - Every image fills the whole canvas: never ask for letterbox, black bars, widescreen film ratios or borders.
 - No celebrities' faces or real people's likenesses: when the script talks about a real person, depict an anonymous figure, a silhouette, hands, a symbolic object or the setting instead.
 - No gore, no weapons pointed at the viewer, no self-harm imagery, nothing sexualized.
-- Keep it under 170 words for "estilo" and under 80 words for "personajes".
+- Keep it under 170 words for "estilo" and under 60 words for each "descripcion".
 
-Return JSON: {"estilo": "<style guide>", "personajes": "<precise, reusable physical description of the recurring protagonist, or empty string if none>"}
+Return JSON: {"estilo": "<style guide>", "reparto": [{"id": "<short lowercase name>", "descripcion": "<precise, reusable physical description and usual clothing>"}]} ("reparto" is an empty list if the script follows nobody)

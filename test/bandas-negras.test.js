@@ -41,3 +41,17 @@ test('recortarBandas crops the file in place and leaves clean images alone', { s
   assert.equal(await recortarBandas(ruta), false);
   assert.deepEqual(fs.readdirSync(dir), ['a.png']);
 });
+
+test('recortarBandas crops side bars, alone or together with a letterbox', { skip: !hayFfmpeg && 'FFmpeg no disponible' }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bandas-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const medidas = async (contenido, pad) => {
+    const ruta = path.join(dir, 'b.png');
+    execFileSync(FFMPEG, ['-v', 'error', '-f', 'lavfi', '-i', `testsrc2=size=${contenido}`, '-vf', `${pad},format=rgb24`, '-frames:v', '1', '-y', ruta]);
+    assert.equal(await recortarBandas(ruta), true);
+    const b = fs.readFileSync(ruta);
+    return [b.readUInt32BE(16), b.readUInt32BE(20)];
+  };
+  assert.deepEqual(await medidas('540x360', 'pad=640:360:50:0:black'), [536, 360]);
+  assert.deepEqual(await medidas('540x260', 'pad=640:360:50:50:black'), [536, 256]);
+});

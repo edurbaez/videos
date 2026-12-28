@@ -17,6 +17,8 @@ const ANCHO_MUESTRA = 64;
 const BANDA_LUMA_MAX = 24;
 const BANDA_VARIACION_MAX = 8;
 const BANDA_FRACCION_MIN = 0.02;
+// Dark rooms often have plain edges, so side bars must be wider to count
+const BANDA_LATERAL_FRACCION_MIN = 0.04;
 // The progress bar drawn on the bottom edge would hide a black bar behind it
 const BANDA_IGNORAR_ABAJO = 0.015;
 // A dark full-screen card can look like bars in a couple of samples; real ones last a whole scene
@@ -123,6 +125,28 @@ function parsearTramos(stderr, filtro, duracion = null) {
   }
   if (abierto !== null && Number.isFinite(duracion)) tramos.push({ inicio: abierto, fin: duracion });
   return tramos.slice(0, MAX_TRAMOS);
+}
+
+/** True if a grayscale frame has flat dark bars on both the left and the right (the bottom progress bar is ignored). */
+function tieneBandasLaterales(cuadro, ancho = ANCHO_MUESTRA) {
+  const alto = Math.floor(cuadro.length / ancho);
+  const filas = alto - Math.ceil(alto * BANDA_IGNORAR_ABAJO);
+  const plana = x => {
+    let min = 255, max = 0;
+    for (let y = 0; y < filas; y++) {
+      const v = cuadro[y * ancho + x];
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    return max <= BANDA_LUMA_MAX && max - min <= BANDA_VARIACION_MAX;
+  };
+  let izquierda = 0;
+  while (izquierda < ancho && plana(izquierda)) izquierda++;
+  if (izquierda === ancho) return false;
+  let derecha = 0;
+  while (plana(ancho - 1 - derecha)) derecha++;
+  const minimo = ancho * BANDA_LATERAL_FRACCION_MIN;
+  return izquierda >= minimo && derecha >= minimo;
 }
 
 /** True if a grayscale frame has flat dark bars both at the top and at the bottom. */
@@ -368,7 +392,7 @@ async function verificarVideo(rutaVideo, esperado = {}, { timeoutMs = TIMEOUT_MS
       metricas.muestras = [];
       for (let i = 0; bytes && (i + 1) * bytes <= muestras.length; i++) {
         const cuadro = muestras.subarray(i * bytes, (i + 1) * bytes);
-        metricas.muestras.push({ segundo: i * SEG_ENTRE_MUESTRAS, luma: lumaMedia(cuadro), bandas: tieneBandas(cuadro) });
+        metricas.muestras.push({ segundo: i * SEG_ENTRE_MUESTRAS, luma: lumaMedia(cuadro), bandas: tieneBandas(cuadro) || tieneBandasLaterales(cuadro) });
       }
     } catch (err) {
       avisos.push(`No se pudo analizar el video completo: ${err.message}`);
@@ -404,6 +428,7 @@ module.exports = {
   parsearVolumedetect,
   parsearTramos,
   tieneBandas,
+  tieneBandasLaterales,
   lumaMedia,
   sonCuadrosIguales,
   evaluarMetricas,

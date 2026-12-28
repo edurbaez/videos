@@ -92,6 +92,7 @@ function partirTitulo(titulo, { maxLineas = 3, minAncho = 14, maxAncho = 24 } = 
 /**
  * Builds the filter_complex. Text and font are referenced only by fixed relative file names
  * (linea1.txt…, fuente.ttf) resolved in the temp working dir, so no user text ever reaches the filtergraph.
+ * Heads sit in the upper part, so any vertical crop is taken mostly from the bottom.
  */
 function construirFiltro({ ancho, alto, lineas, conFuente, extFuente = '.ttf', destacado = false }) {
   const vertical = alto > ancho;
@@ -107,7 +108,7 @@ function construirFiltro({ ancho, alto, lineas, conFuente, extFuente = '.ttf', d
   const borde      = Math.max(3, Math.round(fontsize * 0.07));
   const sombra     = Math.max(2, Math.round(fontsize * 0.05));
 
-  const fondo = `[0:v]scale=${ancho}:${alto}:force_original_aspect_ratio=increase,crop=${ancho}:${alto},setsar=1,` +
+  const fondo = `[0:v]scale=${ancho}:${alto}:force_original_aspect_ratio=increase,crop=${ancho}:${alto}:(iw-ow)/2:(ih-oh)/4,setsar=1,` +
     `eq=${destacado ? 'brightness=0.05:contrast=1.08:saturation=1.2' : 'brightness=-0.06:saturation=1.08'},format=rgba[fondo]`;
   const inicioGrad = vertical || destacado ? 0.45 : 0.3;
   const degradado = `color=c=black:s=${ancho}x${alto}:d=1,format=rgba,` +
@@ -203,4 +204,16 @@ async function generarMiniatura({ imagenFondo, titulo, texto = null, rutaDestino
   }
 }
 
-module.exports = { generarMiniatura, partirTitulo, limpiarTitulo, construirFiltro };
+/** Small JPG (Buffer) of an image, light enough to send to a vision model. */
+async function vistaPrevia(ruta, ancho = 512) {
+  const dirTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vista-'));
+  try {
+    await ejecutarFFmpegEn(dirTmp, ['-hide_banner', '-loglevel', 'error', '-y', '-i', path.resolve(ruta),
+      '-vf', `scale=${ancho}:-2`, '-frames:v', '1', '-update', '1', '-q:v', '5', 'vista.jpg']);
+    return fs.readFileSync(path.join(dirTmp, 'vista.jpg'));
+  } finally {
+    fs.rmSync(dirTmp, { recursive: true, force: true });
+  }
+}
+
+module.exports = { vistaPrevia, generarMiniatura, partirTitulo, limpiarTitulo, construirFiltro };

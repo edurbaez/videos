@@ -491,3 +491,25 @@ test('routes: GET /largo/perfiles and POST /largo/generar validation', async (t)
   assert.equal((await post({ nicho: 'curiosidades', tema: 't' })).status, 400);
   assert.equal((await post({ nicho: 'motivacion' })).status, 400);
 });
+
+test('thumbnail: the model looks at the shortlisted images before choosing', async () => {
+  const perfil = cargarPerfilLargo('motivacion');
+  const escenas = [{ n: 3, prompt: 'una' }, { n: 7, prompt: 'dos' }, { n: 9, prompt: 'tres' }];
+  const vistas = [];
+  const verImagen = async e => { vistas.push(e.n); return Buffer.from('jpg'); };
+  let eleccion = { escena: 9 };
+  responder = body => {
+    const c = body.messages[0].content;
+    if (typeof c === 'string') return JSON.stringify({ texto: 'Vuelve hoy', escenas: [7, 9, 99, 7] });
+    assert.equal(c.filter(x => x.type === 'image_url').length, 2);
+    assert.match(c[0].text, /scene 7, scene 9/);
+    assert.doesNotMatch(c[0].text, /\{\{\w+\}\}/);
+    return JSON.stringify(eleccion);
+  };
+  assert.deepEqual(await yt.elegirPortada('T', 'g', escenas, perfil, verImagen), { texto: 'Vuelve hoy', escena: 9 });
+  assert.deepEqual(vistas, [7, 9]);
+  eleccion = { escena: 3 };
+  assert.equal((await yt.elegirPortada('T', 'g', escenas, perfil, verImagen)).escena, 7, 'an answer outside the shortlist is ignored');
+  const falla = async () => { throw new Error('no ffmpeg'); };
+  assert.equal((await yt.elegirPortada('T', 'g', escenas, perfil, falla)).escena, 7);
+});

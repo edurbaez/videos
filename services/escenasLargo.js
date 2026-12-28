@@ -8,6 +8,7 @@ const { llamarOpenAIImagen, llamarGoogleImagen } = require('./imagenes');
 const { renderPrompt } = require('../utils/prompts');
 const { cargarPerfilLargo } = require('./perfilesLargo');
 const { recortarBandas } = require('./bandasNegras');
+const { planificarVideo, describirPlano } = require('./planVisual');
 
 const ESCENAS_POR_LOTE = 12;
 const CONCURRENCIA_LOTES = 3;
@@ -22,6 +23,7 @@ const MAX_CHARS_GUION = 40000;
 // Por debajo de esta fracción del objetivo, la última escena de una sección se funde con la anterior
 const FRACCION_MINIMA = 0.4;
 const VENTANA_TEXTO_REPETIDO = 3;
+const MAX_REPARTO = 4;
 
 const FORMATOS = {
   horizontal: { composicion: 'Horizontal 16:9 composition.', google: '16:9', openai: '1536x1024', ancho: 1920, alto: 1080, fuente: 64, margenV: 70, margenH: 160 },
@@ -72,6 +74,15 @@ function agruparEscenas(segmentos, segundosObjetivo, duracionTotal) {
   }));
 }
 
+/** Optional cast of the video: [{ id, descripcion }], one lead per story. */
+function sanitizarReparto(reparto) {
+  const vistos = new Set();
+  return (Array.isArray(reparto) ? reparto : [])
+    .map(r => ({ id: String(r?.id || '').trim().slice(0, 40), descripcion: String(r?.descripcion || '').trim().slice(0, 800) }))
+    .filter(r => r.id && r.descripcion && !vistos.has(r.id) && vistos.add(r.id))
+    .slice(0, MAX_REPARTO);
+}
+
 async function generarGuiaEstilo({ titulo, tema, idioma, nivel, formato, secciones, perfil }) {
   const f = claveFormato(formato);
   const personajes = perfil.textos.personajes[f];
@@ -84,13 +95,26 @@ async function generarGuiaEstilo({ titulo, tema, idioma, nivel, formato, seccion
     guion: secciones.map(s => s.texto || '').join('\n\n').trim().slice(0, MAX_CHARS_GUION),
     personajes,
   });
-  const guia = JSON.parse(await chat(prompt, { maxTokens: 800, temperature: 0.5, json: true }));
+  const guia = JSON.parse(await chat(prompt, { maxTokens: 1200, temperature: 0.5, json: true }));
   if (!guia.estilo) throw new Error('El director de arte no devolvió una guía de estilo.');
-  return { estilo: String(guia.estilo), personajes: String(guia.personajes || '') };
+  const reparto = sanitizarReparto(guia.reparto);
+  if (reparto.length) {
+    return { estilo: String(guia.estilo), personajes: reparto.map(r => `${r.id}: ${r.descripcion}`).join('\n'), reparto };
+  }
+  return { estilo: String(guia.estilo), personajes: typeof guia.personajes === 'string' ? guia.personajes : '' };
 }
 
 function textoGuia(guia) {
   return guia.personajes ? `${guia.estilo}\nRecurring characters: ${guia.personajes}` : guia.estilo;
+}
+
+/** Guide for one image: with a cast, only the character of that scene is described, so the others are not drawn. */
+function textoGuiaEscena(guia, escena) {
+  if (!guia.reparto?.length) return textoGuia(guia);
+  const actor = guia.reparto.find(r => r.id === escena.personaje);
+  return `${guia.estilo}\n${actor
+    ? `Main character, if this scene shows a person: ${actor.descripcion}`
+    : 'No recurring character in this scene: anyone visible is anonymous, distant, from behind or in silhouette.'}`;
 }
 
 /** ASS usa llaves y barra invertida como marcado; se neutralizan. */
@@ -98,7 +122,7 @@ function limpiarTextoPantalla(texto) {
   return String(texto || '').replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, MAX_CHARS_TEXTO);
 }
 
-async function dirigirLote(lote, guia, { titulo, idioma, formato, perfil }) {
+async function dirigirLote(lote, guia, { titulo, idioma, formato, perfil, plan }) {
   const prompt = renderPrompt(perfil.prompts.directorEscenas, {
     tono: perfil.tono, nombre_nicho: perfil.nombreNicho,
     titulo,
@@ -106,7 +130,7 @@ async function dirigirLote(lote, guia, { titulo, idioma, formato, perfil }) {
     guia: textoGuia(guia),
     cantidad: lote.length,
     formatoNota: perfil.textos.formatoNota[claveFormato(formato)],
-    escenas: lote.map((e, i) => `Scene ${i + 1}:\n"""${e.texto}"""`).join('\n\n'),
+    escenas: lote.map((e, i) => `Scene ${i + 1}:\n"""${e.texto}"""${describirPlano(plan?.get(e.n))}`).join('\n\n'),
   });
   const resp = JSON.parse(await chat(prompt, { maxTokens: 400 * lote.length, temperature: 0.7, json: true }));
   const items = Array.isArray(resp.escenas) ? resp.escenas : [];
@@ -115,17 +139,27 @@ async function dirigirLote(lote, guia, { titulo, idioma, formato, perfil }) {
     e.prompt = String(item.prompt || '').trim()
       || `${perfil.textos.promptRespaldo} ${e.texto.slice(0, 300)}`;
     e.textoPantalla = limpiarTextoPantalla(item.texto);
+    const actor = [item.personaje, plan?.get(e.n)?.personaje].find(id => guia.reparto?.some(r => r.id === id));
+    if (actor) e.personaje = actor;
   });
 }
 
 /**
  * Paso agéntico: define la guía de estilo del video y un prompt + texto en pantalla por escena.
- * Muta cada escena añadiendo { prompt, textoPantalla }.
+ * Muta cada escena añadiendo { prompt, textoPantalla, personaje? }. Si el perfil trae directorPlan, antes
+ * se planifican todas las escenas juntas para que los lotes no repitan motivos.
  * @param {object} ctx - { titulo, tema, idioma, nivel, formato, secciones, perfil? } (perfil default: idiomas)
  */
 async function dirigirArte(escenas, ctx) {
   ctx = { ...ctx, perfil: perfilDe(ctx.perfil) };
   const guia = await generarGuiaEstilo(ctx);
+  if (ctx.perfil.prompts.directorPlan) {
+    try {
+      ctx.plan = await planificarVideo(escenas, textoGuia(guia), ctx);
+    } catch (err) {
+      console.warn(`[escenasLargo] sin plan visual conjunto: ${err.message}`);
+    }
+  }
   const lotes = [];
   for (let i = 0; i < escenas.length; i += ESCENAS_POR_LOTE) lotes.push(escenas.slice(i, i + ESCENAS_POR_LOTE));
   await ejecutarConLimite(lotes.map(lote => () => dirigirLote(lote, guia, ctx)), CONCURRENCIA_LOTES);
@@ -163,7 +197,7 @@ function quitarCitas(texto) {
 }
 
 function componerPrompt(guia, escena, orientacion) {
-  return `${textoGuia(guia)}
+  return `${textoGuiaEscena(guia, escena)}
 
 Scene: ${quitarCitas(escena.prompt)}
 

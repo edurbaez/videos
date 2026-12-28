@@ -211,6 +211,7 @@ async function ejecutarSinCola(p, emit, { estado: previo = null } = {}) {
   });
   const { estado } = cp;
   const gasto = seguimientoCostes(estado);
+  gasto.guardarCon(() => cp.guardar());
   const dirTrabajo = path.join(DIR_CURSO, `trabajo-${id}`);
   let rutaTxt = null;
   let numeroNuevo = false;

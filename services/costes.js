@@ -222,7 +222,20 @@ function historialDiario() {
 /** Runs fn with its own cost context; costs recorded anywhere below it accumulate there. */
 function ejecutarConCostes(trabajo, fn) {
   const store = { id: trabajo?.id ?? null, tipo: trabajo?.tipo ?? null, inicio: new Date().toISOString(), totalUsd: 0, partidas: [] };
-  return contexto.run(store, fn);
+  return contexto.run(store, () => {
+    const r = fn();
+    // A request still in flight after the job settles must not write over the state of a resumed run
+    const soltar = () => { store.alRegistrar = null; };
+    if (typeof r?.then === 'function') r.then(soltar, soltar);
+    else soltar();
+    return r;
+  });
+}
+
+/** Calls fn after every cost recorded in the current job, until the job settles. No-op outside a job. */
+function alRegistrarCoste(fn) {
+  const store = contexto.getStore();
+  if (store) store.alRegistrar = fn;
 }
 
 /**
@@ -240,6 +253,13 @@ function registrarCoste({ servicio, modelo, unidades = {}, detalle } = {}) {
       store.totalUsd = Math.round((store.totalUsd + usd) * 1e6) / 1e6;
     }
     acumularDia(partida);
+    if (store?.alRegistrar) {
+      try {
+        store.alRegistrar(partida);
+      } catch (err) {
+        console.warn(`[costes] No se pudo guardar el gasto del trabajo ${store.id}: ${err.message}`);
+      }
+    }
     return partida;
   } catch (err) {
     console.warn(`[costes] No se pudo registrar el coste (${servicio}/${modelo}): ${err.message}`);
@@ -360,7 +380,7 @@ module.exports = {
   PRECIOS_BASE,
   ErrorPresupuesto,
   precios, recargarPrecios, calcularCoste,
-  ejecutarConCostes, registrarCoste, costesActuales,
+  ejecutarConCostes, registrarCoste, alRegistrarCoste, costesActuales,
   gastoDelDia, historialDiario, fechaLocal, configurarArchivoCostes,
   verificarPresupuesto, asegurarPresupuesto, configPresupuesto,
   estimarShort,

@@ -1,6 +1,6 @@
 {
   "nombre": "Motivación (largo)",
-  "descripcion": "Videos largos de motivación y crecimiento personal: una historia real que hilvana 3–5 principios prácticos",
+  "descripcion": "Videos largos de motivación y crecimiento personal: 2 o 3 historias que hilvanan 3–5 principios prácticos",
   "requiereIdioma": false,
   "minutos": { "min": 5, "max": 20, "default": 10 },
   "formatos": ["monologo"],
@@ -24,7 +24,7 @@
     "tipoFormato": { "monologo": "single-narrator motivational monologue" },
     "formatoArte": { "monologo": "single narrator, cinematic motivational video" },
     "personajes": {
-      "monologo": "if the script follows a person's story, ONE recurring protagonist: describe precisely (approximate age, build, face, hair, clothing and its colors) so they look identical in every image; the narrator never appears. Otherwise use anonymous, relatable people seen from behind, in silhouette or partially framed."
+      "monologo": "one recurring lead per story told in the script: describe each precisely (approximate age, build, face, hair, clothing and its colors) so they look identical in every image of their story; the narrator never appears. Otherwise use anonymous, relatable people seen from behind, in silhouette or partially framed."
     },
     "formatoNota": { "monologo": "single narrator" },
     "promptRespaldo": "A cinematic scene that visualizes this part of the story:",

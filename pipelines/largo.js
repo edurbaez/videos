@@ -16,7 +16,7 @@ const yt = require('../services/youtube');
 const { cola } = require('../lib/cola');
 const { guardarEntrada } = require('../utils/historial');
 const { ajustarPublicacion, resolverOpcionesYoutube, ErrorValidacion } = require('../lib/opcionesYoutube');
-const { generarMiniatura } = require('../services/miniatura');
+const { generarMiniatura, vistaPrevia } = require('../services/miniatura');
 const costes = require('../services/costes');
 const { controlarVideo, seguimientoCostes } = require('../lib/entrega');
 
@@ -149,6 +149,7 @@ function cargarEstado(id) {
 const serializarEscena = e => ({
   n: e.n, seccion: e.seccion, inicio: e.inicio, fin: e.fin, texto: e.texto,
   textoPantalla: e.textoPantalla, prompt: e.prompt,
+  ...(e.personaje ? { personaje: e.personaje } : {}),
   imagen: e.imagen ? path.basename(e.imagen) : null,
   imagenReutilizada: !!e.imagenReutilizada,
   ...(e.errorImagen ? { errorImagen: e.errorImagen } : {}),
@@ -159,6 +160,7 @@ function restaurarEscena(e, dirImg) {
     n: Number(e.n), seccion: e.seccion, inicio: Number(e.inicio), fin: Number(e.fin), texto: String(e.texto || ''),
     textoPantalla: e.textoPantalla || '', prompt: e.prompt || '',
   };
+  if (e.personaje) escena.personaje = String(e.personaje);
   if (typeof e.imagen === 'string' && RE_IMAGEN.test(e.imagen)) escena.imagen = path.join(dirImg, e.imagen);
   if (e.imagenReutilizada) escena.imagenReutilizada = true;
   if (e.errorImagen) escena.errorImagen = String(e.errorImagen);
@@ -270,7 +272,7 @@ async function prepararExtrasYoutube({ id, titulo, guion, perfil, segmentos, est
     if (propias.length) {
       let portada = null;
       try {
-        portada = await yt.elegirPortada(titulo, guion, propias, perfil);
+        portada = await yt.elegirPortada(titulo, guion, propias, perfil, e => vistaPrevia(path.join(dirImg, e.imagen)));
       } catch (err) {
         console.warn(`[${ts()}] Largo ${id}: miniatura con el título y la primera imagen: ${err.message}`);
       }
@@ -326,6 +328,8 @@ async function ejecutarSinCola(p, emit, { estado: previo = null } = {}) {
     estado.actualizado = new Date().toISOString();
     escribirJsonAtomico(rutaEstado(id), estado);
   };
+
+  gasto.guardarCon(() => guardarEstado());
 
   let rehacer = false;
   /** True if `etapa` can be skipped. Otherwise it and every later stage are dropped from the checkpoint. */

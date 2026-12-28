@@ -13,7 +13,7 @@ const ASIMETRIA_MAX = 0.03;
 const MARGEN_BORDE = 2;
 
 /**
- * Finds a baked-in letterbox in a grayscale buffer of `ancho`-wide rows. Bars are flat, near black and
+ * Finds baked-in bars at the start and end of a grayscale buffer of `ancho`-wide rows. Bars are flat, near black and
  * about the same size on both sides, which is what separates them from a scene that is simply dark.
  * @returns {{ y: number, alto: number } | null} area to keep, or null when there are no bars
  */
@@ -40,18 +40,22 @@ function detectarBandas(gris, ancho = ANCHO_MUESTRA) {
   return { y, alto: altoTotal - y - abajo - MARGEN_BORDE };
 }
 
-/** Crops the letterbox of an image in place (the render scales it to cover the frame). Returns true if it was cropped. */
+/** Crops the bars of an image in place, top/bottom and left/right (the render scales it to cover the frame). Returns true if it was cropped. */
 async function recortarBandas(ruta) {
   const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
   const opciones = { windowsHide: true, timeout: 30_000 };
-  const { stdout } = await ejecutar(ffmpeg,
-    ['-v', 'error', '-i', ruta, '-vf', `scale=${ANCHO_MUESTRA}:ih,format=gray`, '-frames:v', '1', '-f', 'rawvideo', '-'],
-    { ...opciones, encoding: 'buffer', maxBuffer: 8 * 1024 * 1024 });
-  const area = detectarBandas(stdout);
-  if (!area) return false;
+  const muestrear = async filtro => (await ejecutar(ffmpeg,
+    ['-v', 'error', '-i', ruta, '-vf', `${filtro},format=gray`, '-frames:v', '1', '-f', 'rawvideo', '-'],
+    { ...opciones, encoding: 'buffer', maxBuffer: 8 * 1024 * 1024 })).stdout;
+  const filas = detectarBandas(await muestrear(`scale=${ANCHO_MUESTRA}:ih`));
+  // Rows of the side sample are image columns, measured without the top/bottom bars
+  const previo = filas ? `crop=iw:${filas.alto}:0:${filas.y},` : '';
+  const columnas = detectarBandas(await muestrear(`${previo}scale=iw:${ANCHO_MUESTRA},transpose=1`));
+  if (!filas && !columnas) return false;
+  const recorte = `crop=${columnas ? columnas.alto : 'iw'}:${filas ? filas.alto : 'ih'}:${columnas ? columnas.y : 0}:${filas ? filas.y : 0}`;
   const tmp = `${ruta}.tmp.png`;
   try {
-    await ejecutar(ffmpeg, ['-v', 'error', '-i', ruta, '-vf', `crop=iw:${area.alto}:0:${area.y}`, '-frames:v', '1', '-y', tmp], opciones);
+    await ejecutar(ffmpeg, ['-v', 'error', '-i', ruta, '-vf', recorte, '-frames:v', '1', '-y', tmp], opciones);
     await fs.promises.rename(tmp, ruta);
   } finally {
     await fs.promises.rm(tmp, { force: true });

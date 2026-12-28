@@ -33,6 +33,7 @@ const PROMPTS_LARGO = {
   formatoDialogo:     { archivo: 'formato-dialogo.txt',     respaldo: 'largo' },
   directorEstilo:     { archivo: 'director-estilo.txt',     respaldo: 'largo' },
   directorEscenas:    { archivo: 'director-escenas.txt',    respaldo: 'largo' },
+  directorPlan:       { archivo: 'director-plan.txt',       opcional: true },
   youtubeTitulo:      { archivo: 'youtube-titulo.txt',      respaldo: 'curso' },
   youtubeDescripcion: { archivo: 'youtube-descripcion.txt', respaldo: 'curso' },
   youtubeTags:        { archivo: 'youtube-tags.txt',        respaldo: 'curso' },

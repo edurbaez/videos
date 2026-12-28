@@ -202,3 +202,31 @@ test('helpers: Google voice price key and SRT duration', () => {
   assert.equal(duracionSrt('1\n00:00:00,000 --> 00:00:02,500\nhola\n\n2\n00:00:02,500 --> 00:01:05,250\nadiós\n'), 65.25);
   assert.equal(duracionSrt(''), 0);
 });
+
+test('seguimientoCostes.guardarCon persists after every paid call and stops when the job settles', async () => {
+  archivoNuevo();
+  const { seguimientoCostes } = require('../lib/entrega');
+  const pagar = () => costes.registrarCoste({ servicio: 'imagen', modelo: 'gemini-2.5-flash-image', unidades: { imagenes: 1 } });
+  const estado = { costeUsd: 0.5, costesPorServicio: { chat: 0.5 } };
+  const guardados = [];
+  let tardio;
+  const trabajo = costes.ejecutarConCostes({ id: 'x', tipo: 'largo' }, async () => {
+    seguimientoCostes(estado).guardarCon(() => guardados.push(JSON.parse(JSON.stringify(estado))));
+    pagar();
+    pagar();
+    tardio = new Promise(r => setTimeout(() => { pagar(); r(); }, 20));
+    throw new Error('killed');
+  });
+  await assert.rejects(trabajo, /killed/);
+  await tardio;
+  assert.deepEqual(guardados.map(g => g.costeUsd), [0.539, 0.578]);
+  assert.deepEqual(guardados[1].costesPorServicio, { chat: 0.5, imagen: 0.078 });
+});
+
+test('a failing save never breaks the paid call', () => {
+  archivoNuevo();
+  costes.ejecutarConCostes({ id: 'y', tipo: 'largo' }, () => {
+    costes.alRegistrarCoste(() => { throw new Error('disk full'); });
+    assert.equal(costes.registrarCoste({ servicio: 'imagen', modelo: 'gemini-2.5-flash-image', unidades: { imagenes: 1 } }).usd, 0.039);
+  });
+});

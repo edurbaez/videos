@@ -264,6 +264,7 @@ async function ejecutarConCheckpoint(p, emit, { estado: previo = null } = {}) {
   });
   const { estado } = cp;
   const gasto = seguimientoCostes(estado);
+  gasto.guardarCon(() => cp.guardar());
   const [plataformaPrincipal, ...plataformasExtra] = plataformasDe(p);
   const rutasImagenes = Array.from({ length: cantidad }, (_, i) => rutaImagen(id, i + 1));
   const urlsImagenes = rutasImagenes.map(urlDeRuta);

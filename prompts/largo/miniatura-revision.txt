@@ -1,0 +1,12 @@
+You pick the background image of a YouTube thumbnail. The attached images are the candidates, in this order: {{candidatas}}.
+
+Video title: "{{titulo}}"
+Words that will be printed in big letters along the bottom of the image: "{{texto}}"
+
+Look at each image and judge it at phone size:
+- If there is a person, the whole head and both eyes must be inside the image, unobstructed and large enough to read the expression. A face cut by the edge (only a mouth or a chin), a headless body or a tiny figure loses to any image without that problem.
+- The bottom third will be covered by the words: the face must be above it.
+- Prefer a clear emotion or gesture connected to the words, one subject, good light and a simple background.
+- Discard malformed hands or faces, black bars and invented lettering.
+
+Return JSON: {"revision": [{"escena": <number>, "cara": "complete" | "cut" | "tiny" | "none", "nota": <0-10>}], "escena": <number of the best image>}

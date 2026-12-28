@@ -203,3 +203,15 @@ test('verificarVideo with real ffmpeg (testsrc ok, black+silent fails)', { skip:
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('tieneBandasLaterales: flat bars on both sides only', () => {
+  const { tieneBandasLaterales } = require('../services/qaVideo');
+  const cuadro = (izq, der) => Buffer.from(Array.from({ length: 100 * 60 }, (_, i) => {
+    const x = i % 100;
+    return x < izq || x >= 100 - der ? 2 : 90 + x;
+  }));
+  assert.equal(tieneBandasLaterales(cuadro(10, 10), 100), true);
+  assert.equal(tieneBandasLaterales(cuadro(10, 0), 100), false);
+  assert.equal(tieneBandasLaterales(cuadro(2, 2), 100), false);
+  assert.equal(tieneBandasLaterales(Buffer.alloc(6000), 100), false, 'fully black');
+});

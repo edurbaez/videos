@@ -5,12 +5,20 @@ Topic: {{tema}}
 Design the outline of the video with EXACTLY {{num_secciones}} sections, each about {{minutos_por_seccion}} minutes of speech. The spoken script will be written in natural Spanish by another writer, section by section, following your outline.
 
 Structure:
-- Section 1 (hook + pain): the first 30 seconds are a hook, choose the strongest of: an uncomfortable truth about the topic, a direct question the viewer cannot ignore, or a real story already in motion (start in the middle of the action). Then name the pain or problem precisely, the way the viewer lives it day to day (concrete situations, not abstractions). Introduce the real story or real person that will thread the whole video and leave it unresolved (open loop). State in one sentence what the viewer will walk away with.
-- The {{num_intermedias}} middle sections (every section between the first and the last): ONE principle each, numbered 1 to {{num_intermedias}} in order. Every principle section has: a concrete story, case or example (continue the thread story whenever it fits, or a different real person/situation), the insight behind it, and a practical application the viewer can do this week (specific action, not "be positive"). Each principle builds on the previous one; no repeated ideas.
+- Section 1 (hook + pain): the first 30 seconds are a hook, choose the strongest of: an uncomfortable truth about the topic, a direct question the viewer cannot ignore, or a real story already in motion (start in the middle of the action). Then name the pain or problem precisely, the way the viewer lives it day to day (concrete situations, not abstractions). Introduce the main story that will thread the whole video and leave it unresolved (open loop). State in one sentence what the viewer will walk away with.
+- The {{num_intermedias}} middle sections (every section between the first and the last): ONE principle each, numbered 1 to {{num_intermedias}} in order. Every principle section has: a concrete story, case or example (from the thread story or from one of the secondary stories, see "Stories"), the insight behind it, and a practical application the viewer can do this week (specific action, not "be positive"). Each principle builds on the previous one; no repeated ideas.
 - Last section, number {{num_secciones}} (climax + close): emotional climax that pays off the thread story and the open loops, one memorable line that sums up the principles, ONE concrete action for today, and a call to subscribe tied to the message.
 
+Stories (this decides how varied the video looks, plan them first):
+- Use 2 or 3 stories in total: the thread story plus 1 or 2 secondary stories, each told in a middle section of its own.
+- Each story has a different person (age, job, circumstances) and a clearly different world: for example one indoors, one outdoors, one in movement or at work with other people. Never two stories about someone sitting at a desk, writing or studying.
+- Prefer stories with physical action, places, weather, tools and other people over stories that happen inside someone's head.
+- Do not fall back on the usual setups: a notebook that is never finished, waking up at five, two minutes a day.
+- The close returns to the thread story and connects it with the secondary ones in one or two sentences.
+- In "contenido", name the person and the place of the story each section uses.
+
 Content rules:
-- The thread story must be real and verifiable (a historical figure, athlete, scientist, artist, entrepreneur...) or explicitly framed as an everyday scenario ("imagine a person who..."). Never invent facts, figures or quotes about real people.
+- Every story must be real and verifiable (a historical figure, athlete, scientist, artist, entrepreneur...) or explicitly framed as an everyday scenario ("imagine a person who..."). Never invent facts, figures or quotes about real people.
 - No empty clichés ("believe in yourself", "never give up", "everything is possible", "follow your dreams") unless you immediately turn them into something concrete and surprising.
 - No false promises (no "you will be rich", "in 7 days your life will change"), no medical, psychological-treatment, financial or legal advice. Effort, habits and perspective, not magic.
 - Quotes: only real quotes from real authors, correctly attributed and well known enough to be verifiable. If you are not sure who said it, do not use a quote (null).

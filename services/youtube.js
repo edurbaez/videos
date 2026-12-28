@@ -124,6 +124,7 @@ function listarCanalesConfig() {
 // ── Generación de metadatos con GPT-4o-mini ───────────────────────────────────
 
 // Title and thumbnail decide the click: they get the better model and the whole script
+const MAX_CANDIDATAS_PORTADA = 8;
 const MODELO_PORTADA = 'gpt-4o';
 const MAX_CHARS_GUION = 40000;
 const MAX_PALABRAS_PORTADA = 4;
@@ -194,10 +195,13 @@ async function generarMetadatosLargo(tema, guion, perfil, { idioma = perfil.idio
 
 /**
  * Thumbnail text (≤4 words, complements the title) and the scene whose image fits it best.
+ * The model shortlists scenes by description; with `verImagen` it then looks at them, since a description
+ * does not tell whether the generated image cut the face.
  * @param {{ n: number, prompt: string }[]} escenas - only scenes with their own image
+ * @param {(escena: object) => Promise<Buffer>} [verImagen] - small JPG of a scene
  * @returns {Promise<{ texto: string|null, escena: number|null } | null>} null when the profile has no thumbnail prompt
  */
-async function elegirPortada(titulo, guion, escenas, perfil) {
+async function elegirPortada(titulo, guion, escenas, perfil, verImagen) {
   if (!perfil.prompts.youtubeMiniatura || !escenas.length) return null;
   const prompt = renderPrompt(perfil.prompts.youtubeMiniatura, {
     titulo,
@@ -208,8 +212,31 @@ async function elegirPortada(titulo, guion, escenas, perfil) {
   const r = JSON.parse(await chat({ model: MODELO_PORTADA, prompt, json: true, temperature: 0.7, maxTokens: 200 }));
   const texto = typeof r.texto === 'string' ? r.texto.replace(/["'«»“”<>]/g, '').replace(/\s+/g, ' ').trim() : '';
   const cabe = texto && texto.length <= MAX_CHARS_PORTADA && texto.split(' ').length <= MAX_PALABRAS_PORTADA;
-  const escena = escenas.find(e => e.n === Number(r.escena));
-  return { texto: cabe ? texto : null, escena: escena ? escena.n : null };
+  const candidatas = [...new Set([].concat(r.escenas ?? r.escena).map(Number))]
+    .map(n => escenas.find(e => e.n === n)).filter(Boolean).slice(0, MAX_CANDIDATAS_PORTADA);
+  let escena = candidatas[0]?.n ?? null;
+  if (verImagen && candidatas.length > 1) {
+    try {
+      escena = await revisarCandidatas(titulo, cabe ? texto : titulo, candidatas, verImagen) ?? escena;
+    } catch (err) {
+      console.warn(`[YouTube] Miniatura elegida sin ver las imágenes: ${err.message}`);
+    }
+  }
+  return { texto: cabe ? texto : null, escena };
+}
+
+/** Scene number of the best candidate after looking at the images, or null if the answer is not one of them. */
+async function revisarCandidatas(titulo, texto, candidatas, verImagen) {
+  const prompt = renderPrompt(leerPromptArchivo('largo', 'miniatura-revision.txt'), {
+    titulo, texto, candidatas: candidatas.map(e => `scene ${e.n}`).join(', '),
+  });
+  const imagenes = [];
+  for (const e of candidatas) imagenes.push(await verImagen(e));
+  const content = [{ type: 'text', text: prompt }, ...imagenes.map(b => ({
+    type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b.toString('base64')}`, detail: 'low' },
+  }))];
+  const r = JSON.parse(await chat({ model: MODELO_PORTADA, messages: [{ role: 'user', content }], json: true, temperature: 0.2, maxTokens: 500 }));
+  return candidatas.find(e => e.n === Number(r.escena))?.n ?? null;
 }
 
 // ── Subida a YouTube ──────────────────────────────────────────────────────────
