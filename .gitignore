@@ -15,6 +15,7 @@ output/videos/*
 !output/videos/.gitkeep
 output/curso/*
 !output/curso/.gitkeep
+output/referencias/
 
 # Datos de runtime
 historial.json
