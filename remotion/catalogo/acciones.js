@@ -1,0 +1,75 @@
+import { lerp, mezclar, suave } from '../personajes/geometria.js';
+
+/** Keyframed action: seq = [pose index, seconds to reach it, seconds held], looping. */
+function secuencia(poses, seq) {
+  const total = seq.reduce((n, [, mover, pausa]) => n + mover + pausa, 0);
+  return t => {
+    let r = ((t % total) + total) % total;
+    let desde = poses[seq[seq.length - 1][0]];
+    for (const [i, mover, pausa] of seq) {
+      if (r < mover) return mezclar(desde, poses[i], suave(r / mover));
+      r -= mover;
+      desde = poses[i];
+      if (r < pausa) return desde;
+      r -= pausa;
+    }
+    return desde;
+  };
+}
+
+const dePie = o => ({ h: [100, 65.2], a: 0, n: 0, c: 0, brazos: [[171, 176, 1], [171, 176, 1]], pies: [[106, 112], [94, 112]], ft: [90, 90], ...o });
+
+const gestos = secuencia([
+  dePie(),
+  dePie({ a: 1, n: 3, brazos: [[158, 62, 0.88], [158, 62, 0.88]] }),
+  dePie({ a: -1.5, n: -5, brazos: [[152, 28, 0.92], [168, 172, 1]] }),
+  dePie({ a: 1.5, n: 4, brazos: [[166, 170, 1], [150, 74, 0.95]] }),
+  dePie({ n: 0, brazos: [[164, -52, 0.7], [164, -52, 0.7]] }),
+], [[1, 0.5, 0.55], [4, 0.4, 0.35], [2, 0.6, 0.6], [3, 0.5, 0.6], [0, 0.5, 0.3]]);
+
+const CICLO = 1.1;
+const APOYO = 0.6;
+const ZANCADA = 27;
+
+/** Foot over the walk cycle: on the floor it moves back at constant speed (no sliding), then swings forward. */
+function pieCaminar(u) {
+  u = ((u % 1) + 1) % 1;
+  if (u < APOYO) {
+    const k = u / APOYO;
+    const talon = Math.max(0, (k - 0.62) / 0.38);
+    const punta = Math.max(0, 1 - k / 0.18);
+    // Rolling over the ball of the foot carries the ankle up and slightly forward
+    return { x: ZANCADA * (0.5 - k) + talon * talon * 2, y: 112 - talon * talon * 5, ft: 90 - punta * 18 + talon * talon * 42 };
+  }
+  const k = (u - APOYO) / (1 - APOYO);
+  return { x: lerp(-ZANCADA / 2 + 2, ZANCADA / 2, suave(k)), y: 112 - 5 * (1 - k) * (1 - k) - Math.sin(Math.PI * k) * 7, ft: lerp(132, 72, suave(Math.min(1, k * 1.15))) };
+}
+
+function caminar(t) {
+  const u = t / CICLO;
+  const [A, B] = [pieCaminar(u), pieCaminar(u + 0.5)];
+  // 1 when leg A is in front, -1 when it is behind
+  const s = Math.cos(2 * Math.PI * (u - 0.02));
+  const brazo = k => [180 - 26 * k, 180 - 26 * k - 24 - 12 * k, 1];
+  return {
+    h: [100, 65.5 + 0.8 * Math.cos(4 * Math.PI * (u - 0.03))], a: 3, n: 1.5 + Math.cos(4 * Math.PI * u) * 0.8, c: 0,
+    brazos: [brazo(-s), brazo(s)], pies: [[100 + A.x, A.y], [100 + B.x, B.y]], ft: [A.ft, B.ft],
+  };
+}
+
+const sentadilla = secuencia([
+  { h: [100, 64.7], a: 1, n: 0, c: 0, brazos: [[150, 98, 1], [153, 100, 1]], pies: [[104, 112], [100, 112]], ft: [90, 90] },
+  { h: [81, 91.5], a: 34, n: 16, c: 0.6, brazos: [[98, 80, 1], [100, 82, 1]], pies: [[104, 112], [100, 112]], ft: [90, 90] },
+], [[1, 1.15, 0.2], [0, 0.8, 0.3]]);
+
+const respirar = (pose, t) => ({ ...pose, h: [pose.h[0], pose.h[1] + Math.sin(t * 1.9) * 0.22] });
+
+/**
+ * vista: 'frente' | 'lado' (side actions look right). pose(t) → pose on the reference body.
+ * velocidad: units/s (reference body) the scenery must move for the feet not to slide.
+ */
+export const ACCIONES = {
+  explicar: { nombre: 'Explicar', vista: 'frente', pose: t => respirar(gestos(t), t) },
+  caminar: { nombre: 'Caminar', vista: 'lado', pose: caminar, velocidad: ZANCADA / (APOYO * CICLO), vaiven: t => 3 + 3 * Math.sin((4 * Math.PI * t) / CICLO) },
+  sentadilla: { nombre: 'Sentadilla', vista: 'lado', pose: sentadilla },
+};
