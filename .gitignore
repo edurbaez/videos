@@ -25,6 +25,8 @@ historial.json
 youtube-tokens-*.json
 # Registro diario de cuota de la API de YouTube (runtime)
 youtube-cuota.json
+# Gasto diario de las APIs (runtime)
+output/costes.json
 
 # Archivos personales/IDE y notas de planificación
 .claude/
