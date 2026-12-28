@@ -1,4 +1,4 @@
-// Renders the character catalogue sample: node scripts/muestra-animada.js [lamina|video] [--reusar]
+// Renders the character catalogue sample: node scripts/muestra-animada.js [lamina|video] [--reusar] [--rapido]
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -18,14 +18,16 @@ const SALIDA = path.join(RAIZ, 'output', 'videos');
   });
   const comun = { serveUrl, logLevel: 'error', chromiumOptions: { gl: process.platform === 'win32' ? 'angle' : null } };
   if (!args.includes('video')) {
-    const lamina = await selectComposition({ ...comun, id: 'Lamina' });
-    await renderStill({ ...comun, composition: lamina, output: path.join(SALIDA, 'muestra-lamina.png') });
+    await Promise.all(['Acciones', 'Vestuario', 'Fondos'].map(async id => {
+      const composition = await selectComposition({ ...comun, id });
+      await renderStill({ ...comun, composition, output: path.join(SALIDA, `muestra-${id.toLowerCase()}.png`) });
+    }));
   }
   if (args.includes('lamina')) return;
   const composition = await selectComposition({ ...comun, id: 'Muestra' });
   const t0 = Date.now();
   await renderMedia({
-    ...comun, composition, codec: 'h264', muted: true, crf: 20, pixelFormat: 'yuv420p', colorSpace: 'bt709',
+    ...comun, composition, scale: args.includes('--rapido') ? 0.5 : 1, codec: 'h264', muted: true, crf: 20, pixelFormat: 'yuv420p', colorSpace: 'bt709',
     outputLocation: path.join(SALIDA, 'muestra-animada.mp4'), concurrency: os.cpus().length,
   });
   const seg = (Date.now() - t0) / 1000;

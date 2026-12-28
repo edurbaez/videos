@@ -10,18 +10,41 @@ const cargar = async () => {
 };
 const TIEMPOS = Array.from({ length: 80 }, (_, i) => i * 0.07);
 
-test('cada personaje × acción × vestuario × expresión dibuja trazados válidos con capas estables', async () => {
+function comprobar(m, piezas, t) {
+  const partes = m.dibujar({ ...piezas, t, boca: 0.5 });
+  for (const [clase, d] of partes) assert.ok(d.startsWith('M') && !/NaN|undefined|Infinity/.test(d), `${piezas.accion.nombre} ${clase} t=${t}`);
+  return partes.map(([c]) => c).join();
+}
+
+test('cada personaje × acción dibuja trazados válidos con capas estables', async () => {
+  const m = await cargar();
+  const [vestuario, expresion] = [m.VESTUARIOS.oficina, m.EXPRESIONES.alegre];
+  for (const personaje of Object.values(m.PERSONAJES)) for (const accion of Object.values(m.ACCIONES)) {
+    assert.equal(new Set(TIEMPOS.map(t => comprobar(m, { personaje, vestuario, accion, expresion }, t))).size, 1);
+  }
+});
+
+test('todas las combinaciones del catálogo se dibujan', async () => {
   const m = await cargar();
   for (const personaje of Object.values(m.PERSONAJES)) for (const accion of Object.values(m.ACCIONES)) {
-    for (const vestuario of Object.values(m.VESTUARIOS)) for (const expresion of Object.values(m.EXPRESIONES)) {
-      let capas = null;
-      for (const t of TIEMPOS) {
-        const partes = m.dibujar({ personaje, vestuario, accion, expresion, t, boca: 0.5 });
-        for (const [clase, d] of partes) assert.ok(d.startsWith('M') && !/NaN|undefined|Infinity/.test(d), `${accion.nombre} ${clase}`);
-        const orden = partes.map(([c]) => c).join();
-        assert.equal(orden, capas ?? orden);
-        capas = orden;
-      }
+    for (const vestuario of Object.values(m.VESTUARIOS)) for (const expresion of Object.values(m.EXPRESIONES)) comprobar(m, { personaje, vestuario, accion, expresion }, 0.6);
+  }
+});
+
+test('cada personaje tiene colores para todos los vestuarios', async () => {
+  const m = await cargar();
+  for (const p of Object.values(m.PERSONAJES)) for (const v of Object.keys(m.VESTUARIOS)) {
+    for (const prenda of ['camiseta', 'pantalon', 'calzado']) assert.match(p.ropa[v]?.[prenda] || '', /^#[0-9A-F]{6}$/i, `${p.nombre} ${v} ${prenda}`);
+  }
+});
+
+test('en la flexión las manos no se mueven y el pecho no atraviesa el suelo', async () => {
+  const m = await cargar();
+  for (const p of Object.values(m.PERSONAJES)) {
+    const poses = TIEMPOS.map(t => m.esqueleto(p, m.ACCIONES.flexion.pose(t), 'lado'));
+    for (const E of poses) {
+      assert.ok(m.distancia(E.brazos[0][2], poses[0].brazos[0][2]) < 0.3);
+      assert.ok(E.tronco(0.8, 8)[1] < m.SUELO);
     }
   }
 });

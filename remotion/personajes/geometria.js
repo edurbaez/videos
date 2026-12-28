@@ -100,6 +100,7 @@ export function cubrir(perfil, hasta, holgura) {
 /** Deep numeric interpolation between two poses of the same shape. */
 export function mezclar(a, b, k) {
   if (typeof a === 'number') return lerp(a, b, k);
+  if (typeof a !== 'object') return a;
   if (Array.isArray(a)) return a.map((v, i) => mezclar(v, b[i], k));
   return Object.fromEntries(Object.keys(a).map(c => [c, mezclar(a[c], b[c], k)]));
 }
