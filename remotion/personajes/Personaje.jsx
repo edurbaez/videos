@@ -4,7 +4,7 @@ import { PERSONAJES } from '../catalogo/personajes.js';
 import { VESTUARIOS } from '../catalogo/vestuarios.js';
 import { EXPRESIONES } from '../catalogo/expresiones.js';
 import { ACCIONES } from '../catalogo/acciones.js';
-import { Objeto } from '../catalogo/Objetos';
+import { Objeto } from '../catalogo/Objetos.jsx';
 
 const oscurecer = (hex, k) => `#${[1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('')}`;
 const trazo = (stroke, strokeWidth, opacity = 1) => ({ fill: 'none', stroke, strokeWidth, opacity, strokeLinecap: 'round', strokeLinejoin: 'round' });

@@ -335,8 +335,8 @@ const PALABRAS_POR_SEGUNDO = 2.5;
  * Rough cost of a short before running it.
  * @returns {{ totalUsd: number, desglose: { servicio, modelo, usd }[] }}
  */
-function estimarShort({ cantidadImagenes = 5, modeloImagen, apiImagen = 'openai', tts = 'google', palabras = 150, quality = 'medium' } = {}) {
-  const n = Math.max(0, Math.round(num(cantidadImagenes)));
+function estimarShort({ cantidadImagenes = 5, modeloImagen, apiImagen = 'openai', tts = 'google', palabras = 150, quality = 'medium', animado = false } = {}) {
+  const n = animado ? 0 : Math.max(0, Math.round(num(cantidadImagenes)));
   const p = num(palabras) || 150;
   const google = apiImagen === 'google';
   const modelo = modeloImagen || (google ? 'gemini-2.5-flash-image' : 'gpt-image-2');
@@ -346,7 +346,10 @@ function estimarShort({ cantidadImagenes = 5, modeloImagen, apiImagen = 'openai'
     { servicio: 'chat', modelo: 'gpt-4o', unidades: { entrada: 4000, salida: Math.ceil(p * 4) } },
     // caption, storyboard / visual prompts, YouTube metadata
     { servicio: 'chat', modelo: 'gpt-4o-mini', unidades: { entrada: 3000 + 1500 * n, salida: 600 + 250 * n } },
-    { servicio: 'imagen', modelo, unidades: { imagenes: n, calidad: quality, tamano: '1024x1536' } },
+    animado
+      // scene director
+      ? { servicio: 'chat', modelo: 'gpt-4o', unidades: { entrada: 1500 + p * 2, salida: 700 } }
+      : { servicio: 'imagen', modelo, unidades: { imagenes: n, calidad: quality, tamano: '1024x1536' } },
     { servicio: 'tts', modelo: tts === 'openai' ? 'tts-1' : 'google-neural2', unidades: { caracteres: p * CARACTERES_POR_PALABRA } },
     { servicio: 'whisper', modelo: 'whisper-1', unidades: { segundos: p / PALABRAS_POR_SEGUNDO } },
   ];

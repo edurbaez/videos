@@ -550,7 +550,7 @@ async function generarVideoEscenas(rutaAudio, escenas, rutaDestino, { rutaAss = 
 }
 
 module.exports = {
-  generarVideo, generarVideoEscenas, obtenerDuracionAudio, ejecutarFFmpeg,
+  generarVideo, generarVideoEscenas, obtenerDuracionAudio, ejecutarFFmpeg, verificarDuracionPlataforma,
   construirArgsShort, estiloSubtitulosShort, argsCodificacion, argsExportarPlataforma, exportarPlataforma,
   planificarEscenas, filtroSegmento, filtroAudio, loudnormLineal, elegirMusica, elegirMusicaPerfil, movimientoKenBurns, expresionesKenBurns,
   renderizarAudioEscenas, unirVideoAudio,

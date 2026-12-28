@@ -24,12 +24,12 @@ const Edificio = ({ x, w, h, c, v }) => (
 );
 const Arbol = ({ x }) => <g><Rect x={x - 1.4} y={74} w={2.8} h={30} c="#A07C62" /><circle cx={x} cy={62} r={15} fill="#8CBF95" /><circle cx={x - 9} cy={71} r={10} fill="#7FB38A" /><circle cx={x + 9} cy={70} r={11} fill="#9ACBA2" /></g>;
 
-export const FONDOS = {
+const FONDOS = {
   gimnasio: {
-    nombre: 'Gimnasio', pared: '#DCE4F0', piso: '#8590A8',
+    pared: '#DCE4F0', piso: '#8590A8',
     contenido: (
       <>
-        <Rect x={0} y={PISO - 6} w={ANCHO} h={6} c="#BAC5D8" />
+        <Rect x={0} y={PISO - 6} w={ANCHO + 0.5} h={6} c="#BAC5D8" />
         <Rect x={14} y={6} w={88} h={84} r={2} c="#EDF3FB" />
         <path d="M30 90L62 6H78L46 90ZM56 90L88 6H93L61 90Z" fill="#fff" opacity={0.6} />
         <Rect x={118} y={56} w={62} h={3} r={1} c="#A4AFC4" /><Rect x={118} y={80} w={62} h={3} r={1} c="#A4AFC4" />
@@ -41,10 +41,10 @@ export const FONDOS = {
     detallePiso: <path d={`M0 128H${ANCHO}`} stroke="#fff" strokeWidth={1.2} opacity={0.25} />,
   },
   casa: {
-    nombre: 'Casa', pared: '#FBE6CF', piso: '#D9A878',
+    pared: '#FBE6CF', piso: '#D9A878',
     contenido: (
       <>
-        <Rect x={0} y={PISO - 5} w={ANCHO} h={5} c="#FFF6EA" />
+        <Rect x={0} y={PISO - 5} w={ANCHO + 0.5} h={5} c="#FFF6EA" />
         <Rect x={18} y={-14} w={54} h={62} r={2} c="#FFF9F0" /><Rect x={22} y={-10} w={46} h={54} c="#CFE7F2" />
         <path d="M45 -10V44M22 17H68" stroke="#FFF9F0" strokeWidth={2.6} />
         <path d="M12 -18H28C28 6 24 30 14 54H12ZM78 -18H62C62 6 66 30 76 54H78Z" fill="#EFB89B" />
@@ -57,10 +57,10 @@ export const FONDOS = {
     detallePiso: <path d={`M0 121H${ANCHO}M0 136H${ANCHO}M0 153H${ANCHO}M40 108V121M120 108V121M200 108V121M80 121V136M170 121V136`} stroke="#B9855A" strokeWidth={0.7} opacity={0.5} />,
   },
   oficina: {
-    nombre: 'Oficina', pared: '#E4E8EF', piso: '#A9B2C3',
+    pared: '#E4E8EF', piso: '#A9B2C3',
     contenido: (
       <>
-        <Rect x={0} y={PISO - 5} w={ANCHO} h={5} c="#CDD4E0" />
+        <Rect x={0} y={PISO - 5} w={ANCHO + 0.5} h={5} c="#CDD4E0" />
         <Rect x={10} y={-24} w={96} h={82} r={2} c="#fff" /><Rect x={14} y={-20} w={88} h={74} c="#CFE3F3" />
         <path d="M14 54V26H26V12H38V32H50V2H64V22H76V34H88V16H102V54Z" fill="#B3CCE2" /><path d="M58 -20V54" stroke="#fff" strokeWidth={2.6} />
         <Rect x={128} y={6} w={48} h={2.4} c="#B79A80" /><Rect x={128} y={34} w={48} h={2.4} c="#B79A80" />
@@ -74,13 +74,13 @@ export const FONDOS = {
     detallePiso: <path d={`M0 126H${ANCHO}`} stroke="#fff" strokeWidth={0.8} opacity={0.35} />,
   },
   calle: {
-    nombre: 'Calle', pared: '#CFE8F5', piso: '#C3C8D2',
+    pared: '#CFE8F5', piso: '#C3C8D2',
     contenido: (
       <>
         <path d="M30 -52C30 -60 42 -62 45 -56C50 -60 58 -56 56 -50H26C24 -52 27 -54 30 -52ZM160 -76C160 -84 172 -86 175 -80C180 -84 188 -80 186 -74H156C154 -76 157 -78 160 -76Z" fill="#fff" opacity={0.85} />
         <Edificio x={0} w={44} h={92} c="#E9C4AE" v="#FBEBDD" /><Edificio x={44} w={36} h={122} c="#BFCFE0" v="#E6F0F8" /><Edificio x={80} w={52} h={78} c="#EBD5A6" v="#FBF2DA" />
         <Edificio x={132} w={38} h={110} c="#C9D8C6" v="#EAF3E8" /><Edificio x={170} w={70} h={86} c="#DDBFC5" v="#F6E6E9" />
-        <Rect x={0} y={PISO - 6} w={ANCHO} h={6} c="#A9CBA6" />
+        <Rect x={0} y={PISO - 6} w={ANCHO + 0.5} h={6} c="#A9CBA6" />
         <Arbol x={22} /><Arbol x={150} />
         <Rect x={212} y={36} w={1.8} h={70} c="#7F8AA2" /><path d="M213 37C213 31 220 31 224 33" stroke="#7F8AA2" strokeWidth={1.8} fill="none" /><circle cx={225} cy={34.6} r={2.6} fill="#FFE3A0" />
       </>
@@ -88,7 +88,7 @@ export const FONDOS = {
     detallePiso: (
       <>
         <path d="M0 108L-6 124M60 108L54 124M120 108L114 124M180 108L174 124" stroke="#A5ACBA" strokeWidth={0.8} />
-        <Rect x={0} y={124} w={ANCHO} h={3} c="#E6E9EE" /><Rect x={0} y={127} w={ANCHO} h={200} c="#7F8798" />
+        <Rect x={0} y={124} w={ANCHO + 0.5} h={3} c="#E6E9EE" /><Rect x={0} y={127} w={ANCHO + 0.5} h={200} c="#7F8798" />
         {[8, 88, 168].map(x => <Rect key={x} x={x} y={140} w={36} h={2.6} r={1} c="#F2F4F7" o={0.8} />)}
       </>
     ),

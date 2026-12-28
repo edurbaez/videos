@@ -42,6 +42,10 @@ POST /generar  { tema, nicho, editarGuion, ... }   → routes/shorts.js (validac
   └── guardarEntrada(...)            → utils/historial.js
 ```
 
+**Short animado** (`visual: 'animado'` en POST /generar, o `defaults.visual` del nicho; default `imagenes`): sin modelo de imagen. La etapa `imagenes` se sustituye por `escenas` (`services/directorAnimado.js`: GPT-4o elige ids del catálogo, `normalizarPlan` los valida siempre, también al reanudar) y `subtitulos` guarda los tiempos por palabra en `estado.sincronia` (Whisper o estimación). `services/lineaTiempoShort.js` (pura) construye los props y `services/videoAnimado.js` renderiza la composición `Short` de Remotion y codifica con el perfil de la plataforma; no hay fallback a FFmpeg. Subtítulos siempre activos. SSE propios: `escenas_listas`, `video_progreso {porcentaje}`.
+
+**Catálogo animado** (`remotion/catalogo/`: personajes, vestuarios, acciones, expresiones, escenarios + `Fondos.jsx`/`Objetos.jsx`; motor en `remotion/personajes/`): ESM puro con extensión en los imports, cargable desde Node con `import()`. Las poses se definen sobre un cuerpo de referencia y se adaptan a cada personaje. Cada pieza nueva necesita `uso` (lo lee el director) y cada personaje, colores en `ropa` para todos los vestuarios. Revisar con `node scripts/muestra-animada.js lamina`.
+
 El progreso se emite al cliente como **Server-Sent Events (SSE)** durante toda la ejecución.
 
 **Antes de publicar** (short: Telegram/YouTube; curso/largo: YouTube) corre el QA del video (`lib/entrega.controlarVideo` → SSE `qa_resultado {ok, modo, errores, avisos}`; en `bloquear` con errores lanza `ErrorQa` (`code 'QA_VIDEO'`) y quita `video` del checkpoint para que el resume re-renderice; en `avisar` entrega y anexa los hallazgos al mensaje de Telegram). Cada `ejecutar` (y las rutas `util`) corre dentro de `ejecutarConCostes`: comprueba presupuesto al empezar (ruta → 402 `codigo: 'PRESUPUESTO'`; pipeline → `pipeline_error` sin dejar checkpoint), emite SSE `costes {totalUsd, porServicio}` antes de `finalizado`/`pipeline_error` y guarda `costeUsd` (acumulado entre reanudaciones) en checkpoint, historial y resultado. Short: `plataformas` (POST /generar) → render principal con el perfil de la 1.ª, etapa `plataformas` que exporta el resto a `video-<id>-<plataforma>.mp4` (SSE `plataformas_listas`), todas a Telegram; YouTube sube la versión `youtube_shorts`.
@@ -247,6 +251,7 @@ SCHEDULER_ENABLED (opcional — "true" activa el video automático diario; desac
 SCHEDULER_CRON    (opcional — cron del video diario, default "0 9 * * *")
 SCHEDULER_TZ      (opcional — zona horaria del scheduler y la retención, default America/Mexico_City)
 OUTPUT_RETENCION_DIAS (opcional — borra trabajos de output/ con más de N días, a las 03:30 y al arrancar; 0 o sin definir = desactivado)
+ANIMADO_RENDER_720 (opcional — "true" renderiza los shorts animados a 720p y los reescala a 1080p: ~30 % menos de tiempo; default false)
 SCHEDULER_PLATAFORMAS (opcional — lista separada por comas para los shorts automáticos, validada; default youtube_shorts)
 QA_VIDEO          (opcional — "false" desactiva el QA previo a publicar; default activo en modo avisar)
 QA_VIDEO_ESTRICTO (opcional — "true" = modo bloquear: con errores de QA no se entrega y el video queda reanudable)

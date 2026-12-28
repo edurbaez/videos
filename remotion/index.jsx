@@ -1,6 +1,7 @@
 import React from 'react';
 import { Composition, registerRoot, delayRender, continueRender, cancelRender, staticFile } from 'remotion';
 import { Largo } from './Largo';
+import { Short } from './Short';
 
 // Bundled locally (Inter, OFL) so renders work offline; latin + latin-ext cover de/fr/es/pt/en diacritics.
 const FUENTES = [
@@ -19,7 +20,22 @@ const PROPS_VACIAS = {
   intro: { inicio: 0, fin: 4.5 }, capitulos: [], escenas: [], frases: [], callouts: [], tarjetas: [], baseImagenes: '',
 };
 
+const SHORT_VACIO = { fps: 25, ancho: 1080, alto: 1920, duracionFrames: 125, escenas: [], frases: [], zona: { top: 160, bottom: 380, left: 60, right: 120 } };
+
 const Raiz = () => (
+  <>
+  <Composition
+    id="Short"
+    component={Short}
+    width={1080}
+    height={1920}
+    fps={25}
+    durationInFrames={125}
+    defaultProps={SHORT_VACIO}
+    calculateMetadata={({ props }) => ({
+      durationInFrames: props.duracionFrames, fps: props.fps, width: props.ancho, height: props.alto,
+    })}
+  />
   <Composition
     id="Largo"
     component={Largo}
@@ -32,6 +48,7 @@ const Raiz = () => (
       durationInFrames: props.duracionFrames, fps: props.fps, width: props.ancho, height: props.alto,
     })}
   />
+  </>
 );
 
 registerRoot(Raiz);

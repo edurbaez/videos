@@ -12,6 +12,10 @@ const { generarImagenes } = require('../services/imagenes');
 const videoSrv = require('../services/video');
 const { generarVideo } = videoSrv;
 const { generarSubtitulos } = require('../services/subtitulos');
+const alineacion = require('../services/alineacion');
+const director = require('../services/directorAnimado');
+const videoAnimado = require('../services/videoAnimado');
+const { estimarSincronia } = require('../services/lineaTiempoShort');
 const { enviarATelegram } = require('../services/telegram');
 const { cargarNicho } = require('../services/nichos');
 const yt = require('../services/youtube');
@@ -25,14 +29,17 @@ const { validarPlataformas, obtenerPlataforma, PLATAFORMA_DEFAULT } = require('.
 
 const ESPERA_GUION_MS = 10 * 60 * 1000;
 
-const ETAPAS = ['guion', 'caption', 'audio', 'subtitulos', 'imagenes', 'video', 'plataformas', 'telegram', 'youtube', 'finalizado'];
+const ETAPAS = ['guion', 'caption', 'audio', 'subtitulos', 'imagenes', 'escenas', 'video', 'plataformas', 'telegram', 'youtube', 'finalizado'];
+// 'imagenes': AI images + FFmpeg; 'animado': catalogue characters + Remotion (no image model)
+const VISUALES = ['imagenes', 'animado'];
 // Stage → stages whose output it consumes. Redoing a stage redoes its dependents, except the publishing ones.
 const DEPENDENCIAS = {
   caption:    ['guion'],
   audio:      ['guion'],
   subtitulos: ['audio'],
   imagenes:   ['guion'],
-  video:      ['audio', 'subtitulos', 'imagenes'],
+  escenas:    ['guion'],
+  video:      ['audio', 'subtitulos', 'imagenes', 'escenas'],
   plataformas: ['video'],
   telegram:   ['video', 'caption'],
   youtube:    ['video'],
@@ -81,7 +88,8 @@ function componerTemaGuion(tema, contexto) {
  */
 function construirParams({ id, tema, nicho, nichoConfig, genero, api, tts, estilo, escenario, cantidad, modelo,
   quality = 'medium', subtitulos = false, editarGuion = false, refImagePath = null, youtube = null, contexto = null,
-  plataformas, ideaScheduler = null }) {
+  plataformas, ideaScheduler = null, visual }) {
+  if (visual !== undefined && visual !== null && !VISUALES.includes(visual)) throw new Error('Tipo de visual no válido (imagenes | animado).');
   if (api && !['openai', 'google'].includes(api)) throw new Error(`API de imagen "${api}" no válida.`);
   ({ api, modelo } = seg.migrarImagenRetirada(api, modelo));
   const plataformasFinal = validarPlataformas(plataformas);
@@ -113,6 +121,7 @@ function construirParams({ id, tema, nicho, nichoConfig, genero, api, tts, estil
     refImagePath,
     youtube,
     plataformas: plataformasFinal,
+    visual: visual || (VISUALES.includes(nichoConfig.defaults.visual) ? nichoConfig.defaults.visual : 'imagenes'),
     ideaScheduler: ideaSchedulerValida(ideaScheduler),
   };
 }
@@ -128,7 +137,8 @@ const plataformasDe = params => (Array.isArray(params?.plataformas) && params.pl
 
 /** Stages this job has to go through, in order. */
 function etapasDe(params) {
-  return ETAPAS.filter(e => (e !== 'youtube' || !!params?.youtube?.subirYoutube)
+  return ETAPAS.filter(e => e !== (params?.visual === 'animado' ? 'imagenes' : 'escenas')
+    && (e !== 'youtube' || !!params?.youtube?.subirYoutube)
     && (e !== 'plataformas' || plataformasDe(params).length > 1));
 }
 
@@ -159,6 +169,7 @@ function paramsPersistibles(p) {
     refImagen: p.refImagePath ? path.basename(p.refImagePath) : null,
     youtube: youtubePersistible(p.youtube || {}),
     plataformas: plataformasDe(p),
+    visual: p.visual || 'imagenes',
     ...(p.ideaScheduler ? { ideaScheduler: p.ideaScheduler } : {}),
   };
 }
@@ -187,6 +198,8 @@ function paramsDesdeEstado(estado, youtube) {
     refImagePath,
     youtube: youtube || youtubePersistible(g.youtube || {}),
     plataformas: g.plataformas,
+    // Checkpoints older than this field are image shorts, whatever the niche default is now
+    visual: g.visual === 'animado' ? 'animado' : 'imagenes',
     ideaScheduler: g.ideaScheduler,
   });
 }
@@ -201,7 +214,7 @@ function cargarEstado(id) {
 function estimarCoste(p) {
   return costes.estimarShort({
     cantidadImagenes: p.cantidad, modeloImagen: p.modelo, apiImagen: p.api, tts: p.tts, quality: p.quality,
-    palabras: Number(p.nichoConfig?.guion?.palabrasObjetivo) || undefined,
+    palabras: Number(p.nichoConfig?.guion?.palabrasObjetivo) || undefined, animado: p.visual === 'animado',
   }).totalUsd;
 }
 
@@ -240,12 +253,14 @@ function esperarGuion(id) {
  * the job finishes but stays resumable for that stage.
  *
  * @param {object} p - { id, tema, contexto?, nicho, nichoConfig, voz, tts, modelo, api, estilo, escenario, cantidad,
- *                       quality, subtitulos, editarGuion, refImagePath, youtube: { subirYoutube, canalYoutube, privacidadYoutube, publicarYoutubeEn } }
+ *                       visual ('imagenes' | 'animado'), quality, subtitulos, editarGuion, refImagePath, youtube: { subirYoutube, canalYoutube, privacidadYoutube, publicarYoutubeEn } }
  * @param {(evento: string, datos: object) => void} emit
  * @param {{ estado?: object }} [opciones]
  */
 async function ejecutarConCheckpoint(p, emit, { estado: previo = null } = {}) {
-  const { id, tema, nicho, nichoConfig, cantidad } = p;
+  const { id, tema, nicho, nichoConfig } = p;
+  const animado = p.visual === 'animado';
+  const cantidad = animado ? 0 : p.cantidad;
   if (!esIdValido(id)) {
     const err = new Error(`Id de short inválido: ${String(id).slice(0, 60)}`);
     emit('pipeline_error', { mensaje: err.message });
@@ -323,7 +338,22 @@ async function ejecutarConCheckpoint(p, emit, { estado: previo = null } = {}) {
       return c;
     };
 
+    // Animated shorts need word times for the mouth and the subtitles; estimated ones keep the job going
+    const etapaSincronia = async () => {
+      const oraciones = director.oracionesDe(guionAudio);
+      if (!cp.completa('subtitulos', Array.isArray(estado.sincronia) && estado.sincronia.length === oraciones.length)) {
+        emit('subtitulos_generando', {});
+        const duracion = await videoSrv.obtenerDuracionAudio(rutaAudio(id));
+        const alineado = await alineacion.alinearAudio(rutaAudio(id), oraciones, nichoConfig.idioma, duracion);
+        estado.sincronia = alineado ? alineado.oraciones : estimarSincronia(oraciones, duracion);
+        cp.guardar('subtitulos');
+      }
+      emit('subtitulos_listos', {});
+      return null;
+    };
+
     const etapaSubtitulos = async () => {
+      if (animado) return etapaSincronia();
       if (cp.completa('subtitulos', !estado.conSrt || existe(rutaSubtitulo(id)))) {
         emit('subtitulos_listos', {});
         return estado.conSrt ? rutaSubtitulo(id) : null;
@@ -380,12 +410,34 @@ async function ejecutarConCheckpoint(p, emit, { estado: previo = null } = {}) {
       return estado.imagenes.placeholders;
     };
 
-    const [caption, rutaSRT, placeholders] = await Promise.all([etapaCaption(), etapaAudio(), etapaImagenes()]);
+    const etapaEscenas = async () => {
+      if (!cp.completa('escenas', Array.isArray(estado.escenas) && estado.escenas.length)) {
+        const plan = await director.planificarEscenasAnimadas({ guion: guionAudio, voz: p.voz, nichoConfig });
+        estado.escenas = plan.escenas;
+        cp.guardar('escenas');
+      }
+      // The checkpoint may have been edited: ids are validated again before rendering
+      const oraciones = director.oracionesDe(guionAudio);
+      estado.escenas = director.normalizarPlan(estado.escenas, {
+        totalOraciones: oraciones.length, narrador: director.narradorDe(p.voz), catalogo: await director.cargarCatalogo(),
+      });
+      emit('escenas_listas', { escenas: estado.escenas.map(e => ({ ...e, narracion: oraciones[e.desde - 1] })) });
+      return [];
+    };
+
+    const [caption, rutaSRT, placeholders] = await Promise.all([etapaCaption(), etapaAudio(), animado ? etapaEscenas() : etapaImagenes()]);
 
     // ── Stage: video (rendered with the first platform's profile) ──
     if (!cp.completa('video', existe(rutaVideo(id)))) {
       console.log(`[${ts()}] Pipeline: paso 3 — video con subtítulos`);
-      await generarVideo(rutaAudio(id), rutasImagenes, rutaVideo(id), rutaSRT, { plataforma: plataformaPrincipal });
+      if (animado) {
+        await videoAnimado.generarVideoAnimado({
+          escenas: estado.escenas, oraciones: estado.sincronia, rutaAudio: rutaAudio(id), rutaDestino: rutaVideo(id), plataforma: plataformaPrincipal,
+          onProgreso: k => emit('video_progreso', { porcentaje: Math.round(k * 100) }),
+        });
+      } else {
+        await generarVideo(rutaAudio(id), rutasImagenes, rutaVideo(id), rutaSRT, { plataforma: plataformaPrincipal });
+      }
       delete estado.qa;
       cp.guardar('video');
     }
@@ -507,6 +559,7 @@ async function ejecutarConCheckpoint(p, emit, { estado: previo = null } = {}) {
           estilo:    p.estilo,
           escenario: p.escenario,
           cantidad,
+          visual:    animado ? 'animado' : 'imagenes',
         },
         rutas: {
           audio:    urlAudio(id),

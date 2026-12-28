@@ -59,13 +59,13 @@ router.post('/generar', seg.limitarGenerar, (req, res) => {
     params = pipelineShort.construirParams({
       id: uuidv4(), tema, nicho, nichoConfig, genero, api, tts, estilo, escenario,
       cantidad: req.body.cantidad, modelo: req.body.modelo,
-      quality, subtitulos, editarGuion, refImagePath, youtube, plataformas: req.body.plataformas,
+      quality, subtitulos, editarGuion, refImagePath, youtube, plataformas: req.body.plataformas, visual: req.body.visual,
     });
   } catch (e) {
     return res.status(400).json({ error: e.message });
   }
   if (!presupuestoDisponible(res, pipelineShort.estimarCoste(params))) return;
-  console.log(`\n[${ts()}] === NUEVA GENERACIÓN id=${params.id} nicho=${nicho} tema="${tema}" imágenes=${params.cantidad} voz=${params.voz} tts=${params.tts} modelo=${params.modelo} estilo=${params.estilo} escenario=${params.escenario} plataformas=${params.plataformas.join(',')} ===`);
+  console.log(`\n[${ts()}] === NUEVA GENERACIÓN id=${params.id} nicho=${nicho} tema="${tema}" visual=${params.visual} imágenes=${params.visual === 'animado' ? 0 : params.cantidad} voz=${params.voz} tts=${params.tts} modelo=${params.modelo} estilo=${params.estilo} escenario=${params.escenario} plataformas=${params.plataformas.join(',')} ===`);
 
   res.json({ id: params.id });
   pipelineShort.ejecutar(params, canal.emisor(params.id)).catch(() => {});

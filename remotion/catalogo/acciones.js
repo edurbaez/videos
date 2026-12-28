@@ -104,18 +104,19 @@ const respirar = (pose, t) => ({ ...pose, h: [pose.h[0], pose.h[1] + Math.sin(t 
 
 /**
  * vista: 'frente' | 'lado' (side actions look right). pose(t) → pose on the reference body.
+ * uso: hint for the AI director; habla: false when the mouth must stay still.
  * objeto: piece of furniture the action needs (Objetos.jsx).
  * velocidad: units/s (reference body) the scenery must move for the feet not to slide.
  */
 export const ACCIONES = {
-  explicar: { nombre: 'Explicar', vista: 'frente', pose: t => respirar(gestos(t), t) },
-  caminar: { nombre: 'Caminar', vista: 'lado', pose: caminar, velocidad: ZANCADA / (APOYO * CICLO), vaiven: t => 3 + 3 * Math.sin((4 * Math.PI * t) / CICLO) },
-  senalar: { nombre: 'Señalar', vista: 'frente', pose: t => respirar(senalar(t), t) },
-  pensar: { nombre: 'Pensar', vista: 'frente', pose: t => respirar(pensar(t), t) },
-  celebrar: { nombre: 'Celebrar', vista: 'frente', pose: celebrar },
-  cansado: { nombre: 'Cansado', vista: 'lado', pose: cansado },
-  sentado: { nombre: 'Sentado', vista: 'lado', pose: sentado, objeto: 'silla' },
-  flexion: { nombre: 'Flexión', vista: 'lado', pose: flexion },
-  plancha: { nombre: 'Plancha', vista: 'lado', pose: plancha },
-  sentadilla: { nombre: 'Sentadilla', vista: 'lado', pose: sentadilla },
+  explicar: { nombre: 'Explicar', uso: 'talks to the camera with hand gestures', vista: 'frente', pose: t => respirar(gestos(t), t) },
+  caminar: { nombre: 'Caminar', uso: 'walks along: progress, routine, moving on', vista: 'lado', pose: caminar, velocidad: ZANCADA / (APOYO * CICLO), vaiven: t => 3 + 3 * Math.sin((4 * Math.PI * t) / CICLO) },
+  senalar: { nombre: 'Señalar', uso: 'points up at the on-screen label: key fact', vista: 'frente', pose: t => respirar(senalar(t), t) },
+  pensar: { nombre: 'Pensar', uso: 'hand on chin: question, doubt, reflection', vista: 'frente', pose: t => respirar(pensar(t), t) },
+  celebrar: { nombre: 'Celebrar', uso: 'jumps with arms up: success, result', vista: 'frente', pose: celebrar },
+  cansado: { nombre: 'Cansado', uso: 'bent over with hands on knees: fatigue, problem', habla: false, vista: 'lado', pose: cansado },
+  sentado: { nombre: 'Sentado', uso: 'sits on a chair and talks: calm, work, conversation', vista: 'lado', pose: sentado, objeto: 'silla' },
+  flexion: { nombre: 'Flexión', uso: 'does push-ups', habla: false, vista: 'lado', pose: flexion },
+  plancha: { nombre: 'Plancha', uso: 'holds a forearm plank', habla: false, vista: 'lado', pose: plancha },
+  sentadilla: { nombre: 'Sentadilla', uso: 'does squats', habla: false, vista: 'lado', pose: sentadilla },
 };

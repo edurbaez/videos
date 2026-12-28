@@ -5,7 +5,8 @@ import { PERSONAJES } from './catalogo/personajes.js';
 import { VESTUARIOS } from './catalogo/vestuarios.js';
 import { EXPRESIONES } from './catalogo/expresiones.js';
 import { ACCIONES } from './catalogo/acciones.js';
-import { FONDOS, Fondo } from './catalogo/Fondos';
+import { ESCENARIOS } from './catalogo/escenarios.js';
+import { Fondo } from './catalogo/Fondos';
 
 // Separate entry point: the production bundle (index.jsx) does not include any of this
 const FPS = 25;
@@ -81,7 +82,7 @@ const celdasVestuario = [
 ];
 const celdasFondos = [
   ...ESCENAS.map(e => ({ etiqueta: '', nodo: <Cuadro e={e} t={0.9} /> })),
-  ...ids(FONDOS).map(id => ({ etiqueta: '', nodo: <svg viewBox="0 -100 142 252" width="100%" height="100%"><Fondo id={id} x={100} /></svg> })),
+  ...ids(ESCENARIOS).map(id => ({ etiqueta: '', nodo: <svg viewBox="0 -100 142 252" width="100%" height="100%"><Fondo id={id} x={100} /></svg> })),
 ];
 
 const HOJAS = {

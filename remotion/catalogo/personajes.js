@@ -29,7 +29,7 @@ const peloCorto = {
 /** cuerpo: factors over the reference body (1 = reference). ropa: this character's colours for each outfit. */
 export const PERSONAJES = {
   ana: {
-    nombre: 'Ana',
+    nombre: 'Ana', uso: 'young woman, ponytail',
     cuerpo: { torso: 0.93, pierna: 0.96, brazo: 0.94, grosor: 0.88, hombros: 0.86, cintura: 0.84, cadera: 0.98, cabeza: 1.3 },
     colores: { piel: '#D99A6C', pelo: '#3B2219' },
     ropa: {
@@ -41,7 +41,7 @@ export const PERSONAJES = {
     desfase: 0.9,
   },
   leo: {
-    nombre: 'Leo',
+    nombre: 'Leo', uso: 'young man, short hair and beard',
     cuerpo: { torso: 1.06, pierna: 1.08, brazo: 1.08, grosor: 1.1, hombros: 1.14, cintura: 1.1, cadera: 1.02, cabeza: 1.3 },
     colores: { piel: '#8F5B3C', pelo: '#17120F' },
     ropa: {
