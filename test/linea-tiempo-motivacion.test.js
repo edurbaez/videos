@@ -154,11 +154,19 @@ test('motivation: principle, quote, key phrase and question are placed where spo
   for (const t of p.tarjetas) assert.ok(t.inicio >= p.intro.fin);
 });
 
-test('motivation: captions are hidden exactly while key phrases or quotes are on screen', () => {
+test('motivation: captions are hidden while key phrases or quotes are on screen and while the question is spoken', () => {
   const p = construirLineaTiempo(entradaMotivacion());
   const conTexto = p.tarjetas.filter(t => t.tipo === 'frase' || t.tipo === 'cita');
   assert.ok(conTexto.some(t => t.tipo === 'frase') && conTexto.some(t => t.tipo === 'cita'));
-  assert.deepEqual(p.ocultarSubtitulos, conTexto.map(t => ({ inicio: t.inicio, fin: t.fin })));
+  const preguntas = p.tarjetas.filter(t => t.tipo === 'pregunta' && t.dicha);
+  assert.ok(preguntas.length);
+  assert.equal(p.ocultarSubtitulos.length, conTexto.length + preguntas.length);
+  for (const t of conTexto) assert.ok(p.ocultarSubtitulos.some(o => o.inicio === t.inicio && o.fin === t.fin));
+  for (const t of preguntas) {
+    const o = p.ocultarSubtitulos.find(x => x.fin === Math.min(t.fin, t.dicha.fin));
+    assert.ok(o && o.inicio <= t.inicio && o.inicio <= t.dicha.inicio, 'no caption flashes before the card');
+    assert.ok(o.fin <= t.dicha.fin, 'captions come back once the question has been said');
+  }
 });
 
 test('motivation: callouts never share the screen with centered cards', () => {

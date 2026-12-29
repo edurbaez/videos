@@ -8,7 +8,7 @@ const { llamarOpenAIImagen, llamarGoogleImagen } = require('./imagenes');
 const { renderPrompt } = require('../utils/prompts');
 const { cargarPerfilLargo } = require('./perfilesLargo');
 const { recortarBandas } = require('./bandasNegras');
-const { planificarVideo, describirPlano } = require('./planVisual');
+const { planificarVideo, describirPlano, promptDePlano, esProhibido } = require('./planVisual');
 
 const ESCENAS_POR_LOTE = 12;
 const CONCURRENCIA_LOTES = 3;
@@ -138,6 +138,8 @@ async function dirigirLote(lote, guia, { titulo, idioma, formato, perfil, plan }
     const item = items.find(it => Number(it.n) === i + 1) || items[i] || {};
     e.prompt = String(item.prompt || '').trim()
       || `${perfil.textos.promptRespaldo} ${e.texto.slice(0, 300)}`;
+    const plano = plan?.get(e.n);
+    if (plano && esProhibido(e.prompt) && !esProhibido(`${plano.sujeto} ${plano.lugar}`)) e.prompt = promptDePlano(plano);
     e.textoPantalla = limpiarTextoPantalla(item.texto);
     const actor = [item.personaje, plan?.get(e.n)?.personaje].find(id => guia.reparto?.some(r => r.id === id));
     if (actor) e.personaje = actor;

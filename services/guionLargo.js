@@ -2,6 +2,8 @@ const { chat: chatOpenAI } = require('./openai');
 const { LANG_NAMES } = require('../utils/constantes');
 const { renderPrompt } = require('../utils/prompts');
 const { cargarPerfilLargo, PALABRAS_POR_MINUTO_DEFECTO, MINUTOS_POR_SECCION_DEFECTO } = require('./perfilesLargo');
+const { bloqueEsquema, bloqueSeccion, nombresRepetidos } = require('./memoriaGuiones');
+const { ts } = require('../utils/log');
 
 // Neural2 / tts-1 hablan ~140 palabras por minuto en ritmo explicativo (los perfiles pueden cambiarlo)
 const PALABRAS_POR_MINUTO = PALABRAS_POR_MINUTO_DEFECTO;
@@ -243,7 +245,7 @@ function varsPerfil(perfil) {
   return { tono: perfil.tono, nombre_nicho: perfil.nombreNicho, tarjetas: describirTarjetas(perfil.tarjetas) };
 }
 
-async function generarEsquema({ tema, idioma, nivel, minutos, formato, palabras, perfil }) {
+async function generarEsquema({ tema, idioma, nivel, minutos, formato, palabras, perfil, memoria }) {
   const { numSecciones } = planificar(minutos, perfil);
   const prompt = promptLargo(perfil.prompts.esquema, {
     ...varsPerfil(perfil),
@@ -251,15 +253,27 @@ async function generarEsquema({ tema, idioma, nivel, minutos, formato, palabras,
     idioma_nombre: LANG_NAMES[idioma],
     tipo_formato: perfil.textos.tipoFormato[formatoDe(formato)],
     palabras_linea: palabras ? renderPrompt(perfil.textos.lineaPalabras, { palabras }) : '',
+    memoria: bloqueEsquema(memoria),
     num_secciones: numSecciones,
     num_intermedias: Math.max(0, numSecciones - 2),
     minutos_por_seccion: Math.round(minutos / numSecciones * 10) / 10,
   });
 
-  const raw = await chatGuion(prompt, { maxTokens: 6000, temperature: 0.6, json: true, reasoningEffort: 'medium' });
-  const esquema = JSON.parse(raw);
-  if (!Array.isArray(esquema.secciones) || esquema.secciones.length < 2) {
-    throw new Error('El esquema generado no tiene secciones válidas.');
+  const pedir = async (texto) => {
+    const e = JSON.parse(await chatGuion(texto, { maxTokens: 6000, temperature: 0.6, json: true, reasoningEffort: 'medium' }));
+    if (!Array.isArray(e.secciones) || e.secciones.length < 2) throw new Error('El esquema generado no tiene secciones válidas.');
+    return e;
+  };
+  let esquema = await pedir(prompt);
+  const repetidos = nombresRepetidos(memoria, JSON.stringify(esquema));
+  if (repetidos.length) {
+    console.warn(`[${ts()}] Guion largo: el esquema repite nombres de videos anteriores (${repetidos.join(', ')}); se pide otro.`);
+    try {
+      const otro = await pedir(`${prompt}\n\nA previous attempt was rejected because it reused these names from earlier videos: ${repetidos.join(', ')}. Build different stories with different people, do not just rename them.`);
+      if (nombresRepetidos(memoria, JSON.stringify(otro)).length < repetidos.length) esquema = otro;
+    } catch (err) {
+      console.warn(`[${ts()}] Guion largo: el segundo esquema falló, se usa el primero: ${err.message.slice(0, 200)}`);
+    }
   }
   esquema.titulo = texto(esquema.titulo, 120) || texto(tema, 120);
   esquema.secciones = esquema.secciones.map((s, i) => ({
@@ -272,7 +286,7 @@ async function generarEsquema({ tema, idioma, nivel, minutos, formato, palabras,
 
 const TARJETAS_LITERALES = ['frasesClave', 'cita', 'pregunta'];
 
-async function generarSeccion({ tema, idioma, nivel, formato, esquema, indice, palabrasObjetivo, textoAnterior, ejemplosUsados = [], perfil }) {
+async function generarSeccion({ tema, idioma, nivel, formato, esquema, indice, palabrasObjetivo, textoAnterior, ejemplosUsados = [], perfil, memoria }) {
   const total = esquema.secciones.length;
   const seccion = esquema.secciones[indice];
   const esPrimera = indice === 0;
@@ -295,6 +309,7 @@ async function generarSeccion({ tema, idioma, nivel, formato, esquema, indice, p
     ejemplos_usados: ejemplosUsados.length
       ? `${perfil.textos.etiquetaUsados} already used in previous sections (do NOT reuse them${esUltima ? ', except briefly in the final recap' : ''}): ${lineaLista(ejemplosUsados.slice(-MAX_EJEMPLOS_USADOS))}\n`
       : '',
+    memoria: bloqueSeccion(memoria),
     // Only the tail of the previous section: enough to link without bloating the prompt
     contexto: textoAnterior
       ? `\nThe previous section ended like this (continue naturally from here, do NOT repeat it):\n"""${textoAnterior.slice(-900)}"""\n`
@@ -321,7 +336,7 @@ async function generarSeccion({ tema, idioma, nivel, formato, esquema, indice, p
   const visual = perfil.tarjetas.some(t => TARJETAS_LITERALES.includes(t))
     ? ajustarVisualAlTexto(seccion.visual, textoFinal)
     : seccion.visual;
-  return { titulo: seccion.titulo, texto: textoFinal, palabras, visual, ejemplos: salida.ejemplos };
+  return { titulo: seccion.titulo, contenido: seccion.contenido, texto: textoFinal, palabras, visual, ejemplos: salida.ejemplos };
 }
 
 /** Garantiza que cada línea empiece por "F:" o "M:"; líneas sueltas se unen al turno anterior. */
@@ -350,8 +365,9 @@ function parsearDialogo(texto) {
 /**
  * Genera el guion completo por secciones, secuencialmente para mantener coherencia.
  * Modelo: OPENAI_MODELO_GUION (esquema + secciones).
- * @param {object} opciones - { tema, idioma, nivel, minutos, formato, palabras, perfil? } (perfil: cargarPerfilLargo(), default idiomas)
- * @returns {{ titulo, secciones: [{titulo, texto, palabras, visual, ejemplos}], palabrasTotales, palabrasObjetivo }}
+ * @param {object} opciones - { tema, idioma, nivel, minutos, formato, palabras, perfil?, memoria? } (perfil: cargarPerfilLargo(), default idiomas;
+ *   memoria: leerMemoria() of the niche, what earlier videos used and this one must avoid)
+ * @returns {{ titulo, secciones: [{titulo, contenido, texto, palabras, visual, ejemplos}], palabrasTotales, palabrasObjetivo }}
  *   visual: null | object with only the profile's `tarjetas` keys, e.g. idiomas: { puntosClave: string[],
  *   ejemplos: [{texto, traduccion}], tabla: null|{titulo, columnas, filas}, quiz: null|{pregunta, opciones, correcta} };
  *   motivación: { frasesClave: string[], cita: null|{texto, autor}, principio: null|{numero, titulo}, pregunta: null|string }

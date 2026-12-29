@@ -45,6 +45,7 @@ test('calcularCoste: chat, image, TTS and Whisper pricing', () => {
   assert.equal(c({ servicio: 'imagen', modelo: 'gpt-image-2', unidades: { imagenes: 2, calidad: 'high', tamano: '1024x1536' } }).usd, 0.5);
   assert.equal(c({ servicio: 'imagen', modelo: 'gpt-image-1-mini', unidades: { imagenes: 1, calidad: 'low', tamano: '1024x1024' } }).usd, 0.005);
   assert.equal(c({ servicio: 'imagen', modelo: 'gemini-2.5-flash-image', unidades: { imagenes: 1 } }).usd, 0.039);
+  assert.equal(c({ servicio: 'imagen', modelo: 'gemini-3.1-flash-image', unidades: { imagenes: 1 } }).usd, 0.067);
 
   assert.equal(c({ servicio: 'tts', modelo: 'google-neural2', unidades: { caracteres: 1000 } }).usd, 0.016);
   assert.equal(c({ servicio: 'tts', modelo: 'google-chirp3-hd', unidades: { caracteres: 1e6 } }).usd, 30);

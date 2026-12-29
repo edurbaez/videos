@@ -285,6 +285,9 @@ const CONCURRENCIA_SEGMENTOS = Math.max(1, Math.min(3, Math.floor(os.cpus().leng
 const DIR_MUSICA = path.join(__dirname, '..', 'assets', 'musica');
 const EXT_MUSICA = /\.(mp3|wav|m4a|aac|ogg|oga|flac|opus)$/i;
 const VOLUMEN_MUSICA = 0.18;
+// Tracks are levelled to this loudness before VOLUMEN_MUSICA: library music ranges from about -12 to -33 LUFS
+const LUFS_MUSICA = -16;
+const AJUSTE_MUSICA_MAX_DB = 20;
 const LOUDNORM = 'I=-14:TP=-2:LRA=11';
 
 // x/y: posición del recorte dentro del margen libre (0 = izquierda/arriba, 1 = derecha/abajo).
@@ -392,14 +395,14 @@ function filtroSegmento(seg, { fps, ancho, alto, rutaAss = null }) {
  * Mezcla la voz con música opcional (en bucle, atenuada y con ducking bajo la voz) y normaliza.
  * `loudnorm` es el filtro final ya armado (medición o pasada lineal).
  */
-function filtroAudio({ duracion, conMusica, loudnorm }) {
+function filtroAudio({ duracion, conMusica, loudnorm, volumenMusica = VOLUMEN_MUSICA }) {
   const partes = [];
   const voz = '[0:a]aformat=sample_rates=48000:channel_layouts=stereo';
   if (conMusica) {
     const fade = Math.min(3, duracion / 4);
     partes.push(
       `${voz},asplit=2[voz][guia]`,
-      `[1:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:${num(duracion)},asetpts=PTS-STARTPTS,volume=${VOLUMEN_MUSICA},` +
+      `[1:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:${num(duracion)},asetpts=PTS-STARTPTS,volume=${volumenMusica},` +
         `afade=t=in:d=${num(fade)},afade=t=out:st=${num(Math.max(0, duracion - fade))}:d=${num(fade)}[mus]`,
       '[mus][guia]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400[fondo]',
       '[voz][fondo]amix=inputs=2:duration=first:normalize=0[mezcla]',
@@ -471,19 +474,37 @@ function ejecutarFFmpegSilencioso(args) {
   });
 }
 
+/** Linear volume that brings a track of `lufs` to the common music level; the plain default without a usable measure. */
+function volumenParaMusica(lufs) {
+  if (!Number.isFinite(lufs)) return VOLUMEN_MUSICA;
+  const db = Math.min(AJUSTE_MUSICA_MAX_DB, Math.max(-AJUSTE_MUSICA_MAX_DB, LUFS_MUSICA - lufs));
+  return +(VOLUMEN_MUSICA * 10 ** (db / 20)).toFixed(4);
+}
+
+/** Integrated loudness of a track in LUFS, or NaN when it cannot be measured (ebur128: much faster than a loudnorm pass). */
+async function medirSonoridad(ruta) {
+  try {
+    const salida = await ejecutarFFmpegSilencioso(['-i', ruta, '-map', '0:a:0', '-af', 'ebur128', '-f', 'null', '-']);
+    return parseFloat(String(salida).match(/Integrated loudness:\s*I:\s*(\S+) LUFS/)?.[1]);
+  } catch {
+    return NaN;
+  }
+}
+
 /** Voz + música opcional con ducking, loudnorm en 2 pasadas (-14 LUFS) → AAC 192k 48 kHz. */
 async function renderizarAudioEscenas(rutaAudio, rutaSalida, duracion, musica) {
   const entradas = ['-i', rutaAudio, ...(musica ? ['-stream_loop', '-1', '-i', musica] : [])];
   const conMusica = !!musica;
+  const volumenMusica = musica ? volumenParaMusica(await medirSonoridad(musica)) : undefined;
   const medicion = await ejecutarFFmpegSilencioso([
     ...entradas,
-    '-filter_complex', filtroAudio({ duracion, conMusica, loudnorm: `loudnorm=${LOUDNORM}:print_format=json` }),
+    '-filter_complex', filtroAudio({ duracion, conMusica, volumenMusica, loudnorm: `loudnorm=${LOUDNORM}:print_format=json` }),
     '-map', '[aout]', '-t', num(duracion), '-f', 'null', '-',
   ]);
   await ejecutarFFmpegSilencioso([
     '-loglevel', 'error',
     ...entradas,
-    '-filter_complex', filtroAudio({ duracion, conMusica, loudnorm: loudnormLineal(medicion) }),
+    '-filter_complex', filtroAudio({ duracion, conMusica, volumenMusica, loudnorm: loudnormLineal(medicion) }),
     '-map', '[aout]', '-t', num(duracion), '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-y', rutaSalida,
   ]);
 }
@@ -553,5 +574,5 @@ module.exports = {
   generarVideo, generarVideoEscenas, obtenerDuracionAudio, ejecutarFFmpeg, verificarDuracionPlataforma,
   construirArgsShort, estiloSubtitulosShort, argsCodificacion, argsExportarPlataforma, exportarPlataforma,
   planificarEscenas, filtroSegmento, filtroAudio, loudnormLineal, elegirMusica, elegirMusicaPerfil, movimientoKenBurns, expresionesKenBurns,
-  renderizarAudioEscenas, unirVideoAudio,
+  renderizarAudioEscenas, unirVideoAudio, volumenParaMusica, medirSonoridad,
 };

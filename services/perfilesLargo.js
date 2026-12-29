@@ -21,6 +21,9 @@ const RENDERS = ['remotion', 'ffmpeg'];
 
 const PALABRAS_POR_MINUTO_DEFECTO = 140;
 const MINUTOS_POR_SECCION_DEFECTO = 2;
+const PAUSAS_DEFECTO = { parrafo: 0.45, frase: 0.8, pregunta: 1, suspenso: 1.4 };
+// Below the 3 s silence that the QA reports
+const PAUSA_MAX = 2.5;
 const SEG_IMAGEN_MIN = 10;
 const SEG_IMAGEN_MAX = 120;
 
@@ -131,6 +134,15 @@ function normalizarTextos(raw, base = {}) {
   };
 }
 
+/** Seconds of silence after each kind of paragraph (monologue); null = read straight through. */
+function normalizarPausas(raw) {
+  if (!esObjeto(raw)) return null;
+  return Object.fromEntries(Object.entries(PAUSAS_DEFECTO).map(([clave, defecto]) => {
+    const n = raw[clave];
+    return [clave, typeof n === 'number' && Number.isFinite(n) ? acotar(n, 0, PAUSA_MAX) : defecto];
+  }));
+}
+
 /** Validates and fills a raw profile config (untrusted file content) with safe defaults. */
 function normalizarConfig(raw, id, { textosBase, nicho } = {}) {
   const m = esObjeto(raw.minutos) ? raw.minutos : {};
@@ -176,9 +188,11 @@ function normalizarConfig(raw, id, { textosBase, nicho } = {}) {
     secciones: { min: secMin, max: secMax },
     tono: cadena(raw.tono, 300),
     ttsInstrucciones: cadena(raw.ttsInstrucciones, 1000) || null,
+    pausas: normalizarPausas(raw.pausas),
     tarjetas: [...new Set((Array.isArray(raw.tarjetas) ? raw.tarjetas : []).filter(t => TARJETAS_VALIDAS.includes(t)))],
     render: RENDERS.includes(raw.render) ? raw.render : null,
     musica: raw.musica !== false,
+    memoria: raw.memoria === true,
     youtube: { categoria },
     textos: normalizarTextos(raw.textos, textosBase),
   };

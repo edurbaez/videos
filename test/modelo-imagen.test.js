@@ -17,14 +17,18 @@ axios.post = async () => {
   });
 };
 
+// Stubbed before anything loads services/imagenes, which destructures it
+const googleAuth = require('../services/googleAuth');
+googleAuth.obtenerAccessToken = async () => 'token';
 const seg = require('../middleware/seguridad');
 const { generarImagenesEscenas } = require('../services/escenasLargo');
-const { generarImagenesDirectas, llamarOpenAIImagen } = require('../services/imagenes');
+const { generarImagenesDirectas, llamarOpenAIImagen, llamarGoogleImagen } = require('../services/imagenes');
 const short = require('../pipelines/short');
 const curso = require('../pipelines/curso');
 const { cargarNicho } = require('../services/nichos');
 
 const GEMINI = 'gemini-2.5-flash-image';
+const GEMINI_31 = 'gemini-3.1-flash-image';
 
 test('resolverImagen always returns a valid provider/model pair', () => {
   const google = { apiImagen: 'google', modeloImagen: GEMINI };
@@ -32,6 +36,8 @@ test('resolverImagen always returns a valid provider/model pair', () => {
   assert.deepEqual(seg.resolverImagen('openai', 'gpt-image-1-mini'), google);
   assert.deepEqual(seg.resolverImagen(undefined, undefined), google);
   assert.deepEqual(seg.resolverImagen('google', 'gpt-image-2'), google);
+  assert.deepEqual(seg.resolverImagen('google', GEMINI_31), { apiImagen: 'google', modeloImagen: GEMINI_31 });
+  assert.deepEqual(seg.resolverImagen('google', 'gemini-../x'), google);
   assert.deepEqual(seg.resolverImagen('openai', 'gpt-image-2'), openai);
   assert.deepEqual(seg.resolverImagen(undefined, 'gpt-image-2'), openai);
   assert.deepEqual(seg.resolverImagen('openai', 'gpt-image-1'), openai);
@@ -43,6 +49,19 @@ test('short and course params migrate the retired model', () => {
   assert.deepEqual([p.api, p.modelo], ['google', GEMINI]);
   const c = curso.construirParams({ tema: 't', modo: 'video', apiImagen: 'openai', modeloImagen: 'gpt-image-1-mini' });
   assert.deepEqual([c.apiImagen, c.modeloImagen], ['google', GEMINI]);
+});
+
+test('Gemini 3.1 is requested by id and its thought images are skipped', async (t) => {
+  const original = axios.post;
+  t.after(() => { axios.post = original; });
+  let url;
+  axios.post = async (u) => {
+    url = u;
+    const imagen = (texto, extra) => ({ inlineData: { data: Buffer.from(texto).toString('base64') }, ...extra });
+    return { data: { candidates: [{ content: { parts: [imagen('draft', { thought: true }), imagen('final')] } }] } };
+  };
+  assert.equal((await llamarGoogleImagen('p', GEMINI_31, '16:9')).toString(), 'final');
+  assert.match(url, /models\/gemini-3\.1-flash-image:generateContent$/);
 });
 
 test('a missing model aborts the scenes without retries or a rescue pass', async (t) => {

@@ -12,6 +12,7 @@ Below are {{cantidad}} consecutive scenes with the text spoken during each one (
 For EACH scene write:
 1. "prompt": the scene description for the image model, in English, 40-80 words. Describe subject, action, emotion, setting, camera framing and light. 
    - Each scene comes with a "Shot plan" already agreed for the whole video: develop that subject, place, time and framing; do not swap it for another idea. Never show anything listed in its "Keep out of frame". If a scene has no plan, choose a subject, place and framing different from the scenes around it.
+   - One single moment in one place: no split screens, collages, websites, app interfaces or subscribe buttons.
    - When a character of the cast appears, keep the gender and look given in the style guide, with matching pronouns, and never mix two leads or introduce a different one. When nobody of the cast appears, do not mention them.
    - Bring in the setting: weather, background, objects of that place and what the person is doing with the whole body, not only hands or a face. Same style and palette throughout.
    The image model draws literally every word you name as text, so the prompt must be 100% visual:

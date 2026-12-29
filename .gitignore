@@ -43,6 +43,11 @@ scheduler-estado.json
 scheduler-tareas.json
 ideas-largo.csv
 ideas-largo-estado.json
+memoria-guiones.json
 
 # Generado por scripts/mapa.js (hook SessionStart)
 MAPA.md
+
+# Pistas de música con licencia (no redistribuir)
+assets/musica/**
+!assets/musica/.gitkeep

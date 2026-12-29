@@ -8,7 +8,7 @@ Outline:
 
 CURRENT SECTION: "{{titulo_seccion}}"
 Beats to cover: {{contenido}}
-{{visual_seccion}}{{ejemplos_usados}}{{contexto}}
+{{visual_seccion}}{{ejemplos_usados}}{{memoria}}{{contexto}}
 {{reglas_formato}}
 
 Rules:

@@ -223,7 +223,7 @@ async function llamarGoogleImagen(promptVisual, modelo = MODELO_IMAGEN_GOOGLE_DE
   }
 
   const candidato = resp.data.candidates?.[0];
-  const parte = candidato?.content?.parts?.find(p => p.inlineData?.data);
+  const parte = candidato?.content?.parts?.find(p => p.inlineData?.data && !p.thought);
   if (!parte) {
     const motivo = resp.data.promptFeedback?.blockReason || candidato?.finishReason || '';
     const filtrada = /SAFETY|BLOCK|PROHIBITED|SPII|RECITATION/i.test(motivo);

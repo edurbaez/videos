@@ -168,3 +168,14 @@ test('quitarCitas / componerPrompt: quoted words never reach the image model', (
   assert.match(prompt, /no letterbox, no black bars/);
   assert.doesNotMatch(prompt, /will be overlaid/);
 });
+
+test('volumenParaMusica levels quiet and loud tracks, bounded and safe without a measure', () => {
+  const { volumenParaMusica, filtroAudio } = require('../services/video');
+  assert.equal(volumenParaMusica(-16), 0.18);
+  assert.equal(volumenParaMusica(-36), 1.8);
+  assert.equal(volumenParaMusica(-70), 1.8);
+  assert.ok(volumenParaMusica(-12) < 0.18);
+  assert.equal(volumenParaMusica(NaN), 0.18);
+  assert.equal(volumenParaMusica(-Infinity), 0.18);
+  assert.match(filtroAudio({ duracion: 60, conMusica: true, loudnorm: 'loudnorm', volumenMusica: 0.5 }), /volume=0\.5,/);
+});

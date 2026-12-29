@@ -215,7 +215,8 @@ function tarjetasMotivacion(visual, permitidas, lim, segs, poner) {
     const m = localizarFrase(palabras, visual.pregunta, COINCIDENCIA_PREGUNTA, 3);
     if (m) {
       const dur = Math.min(9, Math.max(5, m.fin - m.inicio + 3));
-      poner({ tipo: 'pregunta', texto }, { preferido: m.inicio - 0.2, desde: m.inicio - 0.6, hasta: m.inicio + 1.5, dur, durMin: 4 });
+      // `dicha`: while it is spoken the captions would only repeat the card
+      poner({ tipo: 'pregunta', texto, dicha: { inicio: m.inicio, fin: r2(m.fin + COLA_FRASE) } }, { preferido: m.inicio - 0.2, desde: m.inicio - 0.6, hasta: m.inicio + 1.5, dur, durMin: 4 });
     } else {
       const desde = lim.inicio + (lim.fin - lim.inicio) * FRACCION_PREGUNTA_RESPALDO;
       poner({ tipo: 'pregunta', texto }, { preferido: desde, desde, hasta: lim.fin, dur: 6, durMin: 4 });
@@ -347,7 +348,8 @@ function construirLineaTiempo({ titulo, secciones = [], capitulos = [], segmento
     if (!repetida) callouts.push({ inicio: r2(inicio), fin: r2(fin), texto });
   });
 
-  const ocultarSubtitulos = tarjetas.filter(t => t.tipo === 'frase' || t.tipo === 'cita').map(t => ({ inicio: t.inicio, fin: t.fin }));
+  const ocultarSubtitulos = tarjetas.filter(t => t.tipo === 'frase' || t.tipo === 'cita' || t.dicha)
+    .map(({ inicio, fin, dicha }) => (dicha ? { inicio: Math.min(inicio, dicha.inicio), fin: Math.min(fin, dicha.fin) } : { inicio, fin }));
   const nuevas = TARJETAS_NUEVAS.some(k => permitidas.has(k));
 
   return {
@@ -366,7 +368,7 @@ function construirLineaTiempo({ titulo, secciones = [], capitulos = [], segmento
     frases: construirFrases(segmentos),
     callouts,
     tarjetas,
-    // Only present when a key phrase is on screen (kinetic text replaces the captions there)
+    // Only present when a key phrase, quote or spoken question is on screen (kinetic text replaces the captions there)
     ...(ocultarSubtitulos.length ? { ocultarSubtitulos } : {}),
   };
 }

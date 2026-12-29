@@ -1,3 +1,6 @@
+// The pipeline must never write to the real memory of scripts
+process.env.MEMORIA_GUIONES_ARCHIVO = require('path').join(require('os').tmpdir(), `memoria-guiones-test-${process.pid}.json`);
+process.on('exit', () => require('fs').rmSync(process.env.MEMORIA_GUIONES_ARCHIVO, { force: true }));
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');

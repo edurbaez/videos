@@ -10,9 +10,11 @@
   "secciones": { "min": 5, "max": 7 },
   "tono": "intense, human, warm and direct; concrete over abstract; short sentences with rhythm",
   "ttsInstrucciones": "You are a motivational speaker recording a long-form video in Spanish. Intense but warm, close and sincere, like talking to one person who is struggling. Unhurried pace, slower than conversation. Use dramatic pauses before and after key phrases, lower your voice for vulnerable moments and build energy toward the climax. Never sound like an announcer or a salesperson.",
+  "pausas": { "parrafo": 0.45, "frase": 0.8, "pregunta": 1, "suspenso": 1.4 },
   "tarjetas": ["frasesClave", "cita", "principio", "pregunta"],
   "render": "remotion",
   "musica": true,
+  "memoria": true,
   "youtube": { "categoria": "22" },
   "textos": {
     "lineaPalabras": "\nThe creator wants these ideas, words or references included somewhere in the video (weave them in naturally): {{palabras}}\n",

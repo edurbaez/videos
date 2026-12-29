@@ -169,6 +169,12 @@ function validarFechaProgramada(valor) {
 const MODELOS_OPENAI = new Set([
   'gpt-image-2',
 ]);
+// gemini-2.5-flash-image is past its announced retirement (2026-10-02) but still served and cheaper;
+// when Vertex drops it, make 3.1 the default and move 2.5 to ALIAS_MODELOS.
+const MODELOS_GOOGLE = new Set([
+  'gemini-2.5-flash-image',
+  'gemini-3.1-flash-image',
+]);
 const MODELO_IMAGEN_OPENAI_DEFAULT = 'gpt-image-2';
 const MODELO_IMAGEN_GOOGLE_DEFAULT = 'gemini-2.5-flash-image';
 // Retired models kept as aliases so old requests, history and saved forms keep working
@@ -200,12 +206,9 @@ function resolverImagen(apiPedida, modeloPedido) {
   const migrado = migrarImagenRetirada(apiPedida, modeloPedido);
   const modelo = normalizarModeloImagen(migrado.modelo);
   const esOpenai = migrado.api === 'openai' || (migrado.api !== 'google' && MODELOS_OPENAI.has(modelo));
-  if (!esOpenai) return { apiImagen: 'google', modeloImagen: MODELO_IMAGEN_GOOGLE_DEFAULT };
+  if (!esOpenai) return { apiImagen: 'google', modeloImagen: MODELOS_GOOGLE.has(modelo) ? modelo : MODELO_IMAGEN_GOOGLE_DEFAULT };
   return { apiImagen: 'openai', modeloImagen: MODELOS_OPENAI.has(modelo) ? modelo : MODELO_IMAGEN_OPENAI_DEFAULT };
 }
-const MODELOS_GOOGLE = new Set([
-  'gemini-2.5-flash-image',
-]);
 
 function validarModelo(modelo, api) {
   if (!modelo) return; // Se usa el default del nicho, se valida más adelante

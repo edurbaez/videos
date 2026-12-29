@@ -24,6 +24,7 @@ const PRECIOS_BASE = {
       '1536x1024': { low: 0.006, medium: 0.015, high: 0.052 },
     },
     'gemini-2.5-flash-image': 0.039,
+    'gemini-3.1-flash-image': 0.067, // 1K output, the API default size
     'imagen-3.0-generate-002': 0.04,
     _desconocido: 0.08,
   },

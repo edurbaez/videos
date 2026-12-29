@@ -58,6 +58,40 @@ test('motivacion: one plan for all scenes, excess replanned, each batch follows 
   assert.doesNotMatch(componerPrompt(guia, escenas[20], 'horizontal'), /red-haired|old baker/);
 });
 
+test('anchored scenes may repeat their place and keep it when a motif has to go', async () => {
+  const coro = Array.from({ length: TOTAL }, (_, i) => plano(i + 1, i < 12 ? { lugar: 'Choir room', ancla: true } : {}));
+  assert.equal(detectarExcesos(coro, TOTAL).size, 0);
+  assert.ok(detectarExcesos(coro.map(p => ({ ...p, ancla: false })), TOTAL).size > 0);
+
+  prompts.length = 0;
+  responder = p => {
+    if (/"estilo"/.test(p)) return GUIA;
+    if (/CORRECTION ROUND/.test(p)) return { plan: coro.map(c => ({ ...c, sujeto: `singing ${c.n}`, lugar: 'Shower' })) };
+    if (/"plan"/.test(p)) return { plan: coro.map(c => (c.n <= 6 ? { ...c, sujeto: 'her hands', personaje: 'ana' } : c)) };
+    return lote(p);
+  };
+  await dirigirArte(crearEscenas(), ctx());
+  assert.match(prompts.find(p => /CORRECTION ROUND/.test(p)), /ANCHORED: keep the place "Choir room"/);
+  const lotes = prompts.filter(p => /Shot plan: /.test(p) && !/"plan"/.test(p)).join('\n');
+  assert.match(lotes, /Shot plan: singing \d+; place: Choir room/);
+  assert.doesNotMatch(lotes, /Shower/);
+});
+
+test('split screens and app screens are replanned, and never reach the image prompt', async () => {
+  assert.deepEqual([...detectarExcesos([plano(1, { sujeto: 'A split-screen of two people' }), plano(2, { sujeto: 'a YouTube page' }), plano(3)], TOTAL).keys()], [1, 2]);
+  responder = p => {
+    if (/"estilo"/.test(p)) return GUIA;
+    if (/"plan"/.test(p)) return { plan: Array.from({ length: TOTAL }, (_, i) => plano(i + 1)) };
+    const r = lote(p);
+    r.escenas[0].prompt = 'A YouTube screen with a subscribe button';
+    return r;
+  };
+  const escenas = crearEscenas();
+  await dirigirArte(escenas, ctx());
+  assert.equal(escenas[0].prompt, 'a boat number 1. Setting: harbor 1. dawn. wide shot.');
+  assert.equal(escenas[1].prompt, 'P2');
+});
+
 test('a failed plan falls back to independent batches', async () => {
   responder = p => (/"estilo"/.test(p) ? { estilo: 'E', personajes: 'P' } : /"plan"/.test(p) ? { plan: [] } : lote(p));
   const escenas = crearEscenas();

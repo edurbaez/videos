@@ -18,6 +18,9 @@ const CONCURRENCIA_ALINEACION = 3;
 const PAUSA_TURNO = 0.35;
 const PAUSA_CHUNK = 0.2;
 const PAUSA_SECCION = 0.9;
+const MAX_PALABRAS_FRASE = 12;
+const MARCA_SILENCIO = '\u0000';
+const ESPERAS_REINTENTO_MS = [3000, 15_000];
 const SAMPLE_RATE_INTERMEDIO = 24000;
 const LOUDNORM = 'I=-16:TP=-1.5:LRA=11';
 
@@ -53,6 +56,59 @@ function trocearTexto(texto, maxBytes = MAX_BYTES_CHUNK) {
   }
   if (actual.trim()) trozos.push(actual.trim());
   return trozos;
+}
+
+/** Silence after a paragraph: by how it ends, or longer when it or the next one is a short stand-alone line. */
+function pausaTrasParrafo(texto, siguiente, pausas) {
+  const esFrase = t => t.split(/\s+/).length <= MAX_PALABRAS_FRASE;
+  const fin = texto.replace(/["»”“’\s]+$/, '');
+  if (/(…|\.\.\.)$/.test(fin)) return pausas.suspenso;
+  if (fin.endsWith('?')) return pausas.pregunta;
+  return esFrase(texto) || (siguiente && esFrase(siguiente)) ? pausas.frase : pausas.parrafo;
+}
+
+/**
+ * TTS pieces of a section, each with the silence that follows it. With `pausas`, every paragraph
+ * of a monologue is its own piece: TTS voices do not pause reliably on line breaks.
+ */
+function piezasDeSeccion(texto, { formato, genero, maxBytes, pausas }) {
+  let turnos;
+  if (formato === 'dialogo') {
+    turnos = parsearDialogo(texto).map(t => ({ voz: t.voz, genero: t.voz === 'F' ? 'femenino' : 'masculino', texto: t.texto, pausa: PAUSA_TURNO }));
+  } else {
+    // A line with only "…" is the writer's way of asking for silence: it belongs to the paragraph before it
+    const lineas = pausas ? texto.replace(/\s*\n\s*(?:…|\.{3})[ \t]*(?=\n|$)/g, MARCA_SILENCIO).split(/\n+/).map(p => p.trim()) : [];
+    const silencios = new Set();
+    const parrafos = lineas.filter(p => /[\p{L}\p{N}]/u.test(p)).map((p, i) => {
+      if (p.includes(MARCA_SILENCIO)) silencios.add(i);
+      return p.replaceAll(MARCA_SILENCIO, '').trim();
+    });
+    turnos = parrafos.length
+      ? parrafos.map((p, i) => ({ voz: null, genero, texto: p, pausa: silencios.has(i) ? pausas.suspenso : pausaTrasParrafo(p, parrafos[i + 1], pausas) }))
+      : [{ voz: null, genero, texto: texto.replace(/\s*\n+\s*/g, ' '), pausa: PAUSA_CHUNK }];
+  }
+  const piezas = turnos.flatMap(turno => {
+    const trozos = trocearTexto(turno.texto, maxBytes);
+    return trozos.map((trozo, c) => ({
+      texto: trozo, voz: turno.voz, genero: turno.genero, pausa: c === trozos.length - 1 ? turno.pausa : PAUSA_CHUNK,
+    }));
+  });
+  const ultima = piezas[piezas.length - 1];
+  ultima.pausa = pausas && formato !== 'dialogo' ? Math.max(PAUSA_SECCION, ultima.pausa) : PAUSA_SECCION;
+  return piezas;
+}
+
+/** Retries transient TTS failures: one lost request would discard every piece already paid for. */
+async function conReintentos(tarea, esperas = ESPERAS_REINTENTO_MS) {
+  for (let i = 0; ; i++) {
+    try {
+      return await tarea();
+    } catch (err) {
+      if (i >= esperas.length || !/HTTP (429|5\d\d|undefined)/.test(err.message)) throw err;
+      console.warn(`[${ts()}] AudioLargo: fallo temporal del TTS, reintento ${i + 1}/${esperas.length}: ${err.message.slice(0, 150)}`);
+      await new Promise(r => setTimeout(r, esperas[i]));
+    }
+  }
 }
 
 /** Une varios MP3 en un WAV PCM (duración exacta, sin padding de MP3) con una pausa tras cada pieza. */
@@ -125,46 +181,27 @@ async function alinearSeccion(rutaWav, estimados, idioma, duracionSeccion) {
  * Perfil HD (Chirp 3 HD / gpt-4o-mini-tts) salvo LARGO_TTS_HD=false; tiempos alineados con Whisper salvo LARGO_ALINEAR=false.
  *
  * @param {object[]} secciones  - [{ titulo, texto }]
- * @param {object}   opciones   - { formato: 'monologo'|'dialogo', genero, tts, idioma, dirTrabajo, ttsInstrucciones? }
+ * @param {object}   opciones   - { formato: 'monologo'|'dialogo', genero, tts, idioma, dirTrabajo, ttsInstrucciones?, pausas? }
  *   ttsInstrucciones: voice direction of the long-video profile (gpt-4o-mini-tts in HD; Chirp HD ignores it)
+ *   pausas: { parrafo, frase, pregunta, suspenso } in seconds (profile); without it a monologue is read straight through
  * @param {function} [onProgreso] - (hechos, total) => void
  * @returns {{ duracionTotal: number, capitulos: [{ titulo, inicio }], segmentos: [{ seccion, voz, texto, inicio, fin, palabras }] }}
  */
 async function generarAudioLargo(secciones, rutaDestino, opciones, onProgreso) {
-  const { formato, genero, tts, idioma, dirTrabajo, ttsInstrucciones } = opciones;
+  const { formato, genero, tts, idioma, dirTrabajo, ttsInstrucciones, pausas } = opciones;
   fs.mkdirSync(dirTrabajo, { recursive: true });
   const hd = hdActivo();
   const maxBytes = hd ? MAX_BYTES_CHUNK_HD : MAX_BYTES_CHUNK;
 
-  const piezasPorSeccion = secciones.map((sec, s) => {
-    const turnos = formato === 'dialogo'
-      ? parsearDialogo(sec.texto).map(t => ({ voz: t.voz, genero: t.voz === 'F' ? 'femenino' : 'masculino', texto: t.texto }))
-      : [{ voz: null, genero, texto: sec.texto.replace(/\s*\n+\s*/g, ' ') }];
-
-    const piezas = [];
-    turnos.forEach((turno, t) => {
-      const trozos = trocearTexto(turno.texto, maxBytes);
-      trozos.forEach((trozo, c) => {
-        const ultimoDelTurno = c === trozos.length - 1;
-        piezas.push({
-          texto: trozo,
-          voz: turno.voz,
-          genero: turno.genero,
-          ruta: path.join(dirTrabajo, `s${s}-t${t}-c${c}.mp3`),
-          pausa: ultimoDelTurno && formato === 'dialogo' ? PAUSA_TURNO : PAUSA_CHUNK,
-        });
-      });
-    });
-    piezas[piezas.length - 1].pausa = PAUSA_SECCION;
-    return piezas;
-  });
+  const piezasPorSeccion = secciones.map((sec, s) => piezasDeSeccion(sec.texto, { formato, genero, maxBytes, pausas })
+    .map((p, i) => ({ ...p, ruta: path.join(dirTrabajo, `s${s}-p${i}.mp3`) })));
 
   const todas = piezasPorSeccion.flat();
   let hechos = 0;
   await ejecutarConLimite(todas.map(p => async () => {
     const opcionesTts = hd ? { perfil: 'hd', rol: p.voz === 'M' ? 'alumno' : 'profesor' } : {};
     if (hd && tts === 'openai' && ttsInstrucciones) opcionesTts.instrucciones = ttsInstrucciones;
-    await generarAudio(p.texto, p.ruta, p.genero, tts, idioma, undefined, opcionesTts);
+    await conReintentos(() => generarAudio(p.texto, p.ruta, p.genero, tts, idioma, undefined, opcionesTts));
     p.duracion = await obtenerDuracionAudio(p.ruta);
     hechos++;
     if (onProgreso) onProgreso(hechos, todas.length);
@@ -257,4 +294,4 @@ function formatearTiempo(seg) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
-module.exports = { generarAudioLargo, formatearTiempo, trocearTexto, segmentarSeccion };
+module.exports = { generarAudioLargo, formatearTiempo, trocearTexto, segmentarSeccion, piezasDeSeccion, conReintentos };

@@ -22,6 +22,11 @@ const MOTIVOS = {
   'seedlings and sprouts': /\b(seedlings?|sprouts?|saplings?)\b/i,
 };
 
+/** Shots an image model never solves well, or that break the film look; rejected wherever they appear. */
+const PROHIBIDO = /\b(split[- ]?screens?|collages?|montages?|side[- ]by[- ]side|youtube|subscribe|user interface|app interface|web ?(site|page)s?)\b/i;
+const MOTIVO_PROHIBIDO = 'split screens, collages, websites or app screens';
+const esProhibido = texto => PROHIBIDO.test(texto);
+
 const topeMotivo = total => Math.max(2, Math.round(total * FRACCION_MOTIVO));
 const topeLugar = total => Math.max(3, Math.round(total * FRACCION_LUGAR));
 
@@ -47,8 +52,10 @@ function detectarExcesos(plan, total) {
     for (const p of sobrantes(planos, tope)) excesos.set(p.n, [...(excesos.get(p.n) || []), evitar]);
   };
   for (const m of Object.keys(MOTIVOS)) marcar(plan.filter(p => motivosDe(p).includes(m)), topeMotivo(total), m);
+  for (const p of plan) if (esProhibido(`${p.sujeto} ${p.lugar}`)) excesos.set(p.n, [...(excesos.get(p.n) || []), MOTIVO_PROHIBIDO]);
+  // A story told in one place needs that place: only free shots count towards the place cap
   const porLugar = new Map();
-  for (const p of plan) {
+  for (const p of plan.filter(x => !x.ancla)) {
     const k = claveLugar(p.lugar);
     if (k) porLugar.set(k, [...(porLugar.get(k) || []), p]);
   }
@@ -60,22 +67,26 @@ function sanitizarPlan(respuesta, validos) {
   const vistos = new Set();
   return (Array.isArray(respuesta?.plan) ? respuesta.plan : []).map(p => ({
     n: Number(p?.n), sujeto: campo(p?.sujeto), lugar: campo(p?.lugar), momento: campo(p?.momento),
-    encuadre: campo(p?.encuadre), personaje: campo(p?.personaje) || null,
+    encuadre: campo(p?.encuadre), personaje: campo(p?.personaje) || null, ancla: p?.ancla === true,
   })).filter(p => validos.has(p.n) && p.sujeto && !vistos.has(p.n) && vistos.add(p.n));
 }
 
 const lineaEscena = e => `Scene ${e.n}: ${e.texto.slice(0, MAX_CHARS_ESCENA)}`;
-const lineaPlano = p => `${p.n}. ${p.sujeto} | ${p.lugar} | ${p.momento} | ${p.encuadre}`;
+const lineaPlano = p => `${p.n}. ${p.sujeto} | ${p.lugar} | ${p.momento} | ${p.encuadre}${p.ancla ? ' | anchored' : ''}`;
 
 function promptCorreccion(plan, excesos, escenas) {
-  const lista = escenas.filter(e => excesos.has(e.n))
-    .map(e => `${lineaEscena(e)}\n  Must NOT show: ${excesos.get(e.n).join('; ')}`).join('\n');
+  const porN = new Map(plan.map(p => [p.n, p]));
+  const lista = escenas.filter(e => excesos.has(e.n)).map(e => {
+    const { ancla, lugar } = porN.get(e.n);
+    return `${lineaEscena(e)}\n  Must NOT show: ${excesos.get(e.n).join('; ')}`
+      + (ancla ? `\n  ANCHORED: keep the place "${lugar}" and what the narration says is happening; change only the framing, the angle or what is in the foreground.` : '');
+  }).join('\n');
   return `
 
 CORRECTION ROUND. This is the current plan (subject | place | time | framing):
 ${plan.map(lineaPlano).join('\n')}
 
-These scenes break the variety caps. Replan ONLY them with a different subject and place, unlike anything else in the plan:
+These scenes break a rule. Replan ONLY them. Except for the anchored ones, give them a different subject and place, but one that belongs to the life of the person being talked about and still fits what is said at that moment; an unrelated place is worse than a repeated one:
 ${lista}
 
 Return the same JSON shape with only those ${excesos.size} scenes.`;
@@ -105,7 +116,11 @@ async function planificarVideo(escenas, textoGuia, { titulo, perfil }) {
   for (let ronda = 0; ronda < RONDAS_CORRECCION && excesos.size; ronda++) {
     try {
       const nuevos = new Map(sanitizarPlan(await pedir(base + promptCorreccion(plan, excesos, escenas), excesos.size), new Set(excesos.keys())).map(p => [p.n, p]));
-      plan = plan.map(p => nuevos.get(p.n) || p);
+      plan = plan.map(p => {
+        const nuevo = nuevos.get(p.n);
+        if (!nuevo) return p;
+        return p.ancla ? { ...nuevo, lugar: p.lugar, personaje: p.personaje, ancla: true } : { ...nuevo, ancla: false };
+      });
     } catch (err) {
       console.warn(`[planVisual] corrección ${ronda + 1} omitida: ${err.message}`);
       break;
@@ -119,6 +134,11 @@ async function planificarVideo(escenas, textoGuia, { titulo, perfil }) {
   return new Map(plan.map(p => [p.n, { ...p, evitar: agotados.filter(m => !motivosDe(p).includes(m)) }]));
 }
 
+/** Plain image prompt straight from the plan, for when the art director's own text cannot be used. */
+function promptDePlano(p) {
+  return [p.sujeto, p.lugar && `Setting: ${p.lugar}`, p.momento, p.encuadre && `${p.encuadre} shot`].filter(Boolean).join('. ') + '.';
+}
+
 /** Shot line added under each scene of the art director's prompt. */
 function describirPlano(p) {
   if (!p) return '';
@@ -127,4 +147,4 @@ function describirPlano(p) {
   return `\nShot plan: ${partes.join('; ')}${p.evitar.length ? `\nKeep out of frame: ${p.evitar.join(', ')}` : ''}`;
 }
 
-module.exports = { planificarVideo, describirPlano, detectarExcesos, motivosDe, topeMotivo, topeLugar };
+module.exports = { planificarVideo, describirPlano, promptDePlano, esProhibido, detectarExcesos, motivosDe, topeMotivo, topeLugar };

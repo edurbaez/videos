@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { agruparEscenas } = require('../services/escenasLargo');
-const { trocearTexto, segmentarSeccion } = require('../services/audioLargo');
+const { trocearTexto, segmentarSeccion, piezasDeSeccion, conReintentos } = require('../services/audioLargo');
 
 const seg = (seccion, inicio, fin, texto = 'x.') => ({ seccion, voz: null, texto, inicio, fin });
 
@@ -73,4 +73,41 @@ test('segmentarSeccion distributes time by sentence length and rescales to the s
 test('trocearTexto honours a smaller byte limit (HD profile)', () => {
   const texto = 'Das ist ein kurzer Satz mit Umlauten äöü. '.repeat(200);
   for (const t of trocearTexto(texto, 2500)) assert.ok(Buffer.byteLength(t, 'utf8') <= 2500);
+});
+
+const PAUSAS = { parrafo: 0.4, frase: 0.8, pregunta: 1, suspenso: 1.4 };
+const LARGO = 'Este párrafo tiene bastantes más palabras de las que caben en una frase suelta y corta.';
+
+test('piezasDeSeccion: one piece per paragraph with a pause that depends on how it ends', () => {
+  const texto = [LARGO, LARGO, '¿Qué proyecto abandonas?', 'Piénsalo un momento…', '***', LARGO, 'Principio uno: Dale una cita.', LARGO].join('\n\n');
+  const piezas = piezasDeSeccion(texto, { formato: 'monologo', genero: 'femenino', maxBytes: 2500, pausas: PAUSAS });
+  assert.deepEqual(piezas.map(p => p.pausa), [0.4, 0.8, 1, 1.4, 0.8, 0.8, 0.9]);
+  assert.ok(piezas.every(p => p.genero === 'femenino' && p.voz === null));
+});
+
+test('piezasDeSeccion: a line with only "…" turns the previous pause into a suspense pause', () => {
+  const piezas = piezasDeSeccion(`…\n${LARGO}\n\n…\n\n${LARGO}\n...\n${LARGO}\n${LARGO}`, { formato: 'monologo', genero: 'femenino', maxBytes: 2500, pausas: PAUSAS });
+  assert.deepEqual(piezas.map(p => p.pausa), [1.4, 1.4, 0.4, 0.9]);
+  assert.ok(piezas.every(p => p.texto === LARGO));
+});
+
+test('piezasDeSeccion: long paragraphs keep the short pause between chunks; a section can end in suspense', () => {
+  const piezas = piezasDeSeccion(`${(LARGO + ' ').repeat(3)}\nY entonces…`, { formato: 'monologo', genero: 'femenino', maxBytes: 100, pausas: PAUSAS });
+  assert.deepEqual(piezas.map(p => p.pausa), [0.2, 0.2, 0.8, 1.4]);
+});
+
+test('piezasDeSeccion: without pausas a monologue is a single text, and dialogue ignores them', () => {
+  const mono = piezasDeSeccion('Uno.\n\n¿Dos?', { formato: 'monologo', genero: 'masculino', maxBytes: 2500 });
+  assert.deepEqual(mono, [{ texto: 'Uno. ¿Dos?', voz: null, genero: 'masculino', pausa: 0.9 }]);
+  const dialogo = piezasDeSeccion('F: ¿Hola?\nM: Hola…', { formato: 'dialogo', maxBytes: 2500, pausas: PAUSAS });
+  assert.deepEqual(dialogo.map(p => [p.voz, p.pausa]), [['F', 0.35], ['M', 0.9]]);
+});
+
+test('conReintentos retries transient TTS errors only', async () => {
+  let n = 0;
+  assert.equal(await conReintentos(async () => { if (++n < 3) throw new Error('Google TTS HTTP 429: x'); return 'ok'; }, [0, 0]), 'ok');
+  assert.equal(n, 3);
+  n = 0;
+  await assert.rejects(conReintentos(async () => { n++; throw new Error('Google TTS HTTP 400: x'); }, [0, 0]));
+  assert.equal(n, 1);
 });

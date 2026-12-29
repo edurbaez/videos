@@ -3,6 +3,9 @@ process.env.OPENAI_API_KEY = 'test';
 delete process.env.OPENAI_MODELO_GUION;
 delete process.env.OPENAI_MODELO_LARGO_AUX;
 
+// The pipeline must never write to the real memory of scripts
+process.env.MEMORIA_GUIONES_ARCHIVO = require('path').join(require('os').tmpdir(), `memoria-guiones-test-${process.pid}.json`);
+process.on('exit', () => require('fs').rmSync(process.env.MEMORIA_GUIONES_ARCHIVO, { force: true }));
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -145,6 +148,8 @@ test('normalizarConfig: clamps and filters untrusted config values', () => {
     assert.equal(c.youtube.categoria, '24', 'invalid profile category falls back to the niche one');
     assert.equal(c.idioma, 'fr');
     assert.equal(c.ttsInstrucciones.length, 1000);
+    assert.equal(c.pausas, null);
+    assert.deepEqual(normalizarConfig({ pausas: { parrafo: 99, frase: 'x', pregunta: 0 } }, 'x').pausas, { parrafo: 2.5, frase: 0.8, pregunta: 0, suspenso: 1.4 });
     assert.throws(() => normalizarConfig({ minutos: { min: 10, max: 5 } }, 'demo'), /mayor/);
     process.env.LARGO_MAX_MINUTOS = '12';
     assert.equal(normalizarConfig({ minutos: { max: 20 } }, 'demo').minutos.max, 12, 'global cap applies');

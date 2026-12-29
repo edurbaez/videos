@@ -4,18 +4,54 @@ Fecha: 27-dic-2026. Revisé el código del flujo, el video terminado `largo-eb00
 
 **[C]** = comprobado en código, archivos o mediciones. **[H]** = hipótesis o recomendación sin probar.
 
-## Estado a 27-dic-2026
+## Estado a 29-dic-2026
 
-**Hecho en el código.** Falta verlo en un video completo:
+El video `largo-17ee51bb` se terminó el 28-dic y está [en YouTube](https://www.youtube.com/watch?v=jHrhqFpWxcU), subido como privado. El control de calidad no dio errores ni avisos. Coste registrado: $1.72.
+
+**Hecho en el código.** Falta que lo revises viendo ese video completo:
 - **1** Barras negras: prohibidas en el prompt y recortadas automáticamente.
 - **2** Protagonista: el director de arte recibe el guion completo.
 - **7** Imagen más clara: velo mucho más suave y guía de exposición.
 - **8** Arranque: la primera imagen se ve desde el principio, con el título en una esquina durante 3.5 s.
-- **9** Miniatura: texto propio de hasta 4 palabras y elección de la mejor escena ya generada.
+- **9** Miniatura: texto propio de hasta 4 palabras y elección de la mejor escena ya generada. Hay una `-miniatura-nueva.jpg` posterior a la subida: comprobar cuál tiene YouTube.
 - **10** Título, descripción y etiquetas a partir de todo el guion.
 - **14** Control de calidad: revisa todo el video (barras, oscuridad, negros, congelados y silencios). Solo avisa. No detecta texto inventado ni personajes equivocados.
 
-**Pendiente:** música (4), voz (5, 6), referencia visual (3), variedad (11, 12), revisión del guion (13), render (15) y relevo de Gemini (16).
+**Hecho después de ese video.** Falta probarlo en uno nuevo:
+- **4** Música: 5 pistas en `assets/musica/` (fuera de git). Cada una se iguala de volumen antes de mezclarla, porque diferían hasta 20 dB.
+- **5** Pausas en la voz: cada párrafo se sintetiza por separado y le sigue un silencio según cómo termina (normal 0.45 s, frase corta 0.8 s, pregunta 1 s, puntos suspensivos 1.4 s). Se ajusta en `pausas` de `nichos/motivacion/largo/config.json`. Con el guion de `largo-17ee51bb` añadiría unos 41 s.
+- **11** Variedad de imágenes: plan visual conjunto con límites por motivo y lugar.
+- **12** Guiones menos repetitivos: 2 o 3 historias distintas por video y memoria de los últimos 10. El guion recibe los nombres, principios, ejemplos y frases ya usados; si el esquema repite un nombre, se pide otro una vez. Ya incluye los dos videos existentes ("Clara", "Piénsalo un momento…"). Guion de prueba del 29-dic con un tema casi igual al del último video ($0.16): tres personas nuevas (Inés, Hugo, Leila), otros lugares y principios, y ningún nombre ni frase corta repetidos.
+- **16** Relevo de Gemini: `gemini-3.1-flash-image` ya se puede elegir en todos los formularios. El 2.5 sigue por defecto porque responde y es más barato ($0.039 frente a $0.067 por imagen). Una imagen de prueba con el 3.1 funcionó el 29-dic (1376×768, 10 s, sin barras negras), pero escribió "SEA BREEZE" en un barco pese a pedir "no text"; falta usarlo en un video completo.
+
+**Primer video con todo lo anterior:** `largo-eecf7c36` (29-dic, 5:31, $1.83, 58 min, sin subir). Historias nuevas, personajes estables, pausas y música correctas en las mediciones. Fallos vistos y corregidos en el código, sin probar aún con imágenes nuevas:
+- Imágenes fuera de la historia (en el clímax la protagonista canta en un baño, no con el coro): el tope de lugares la sacaba de la escena. Ahora las escenas narradas en un lugar concreto lo conservan.
+- Pantallas partidas e interfaces de YouTube: se rechazan.
+- Pregunta duplicada como tarjeta y subtítulo: el subtítulo se oculta mientras se pronuncia.
+
+Siguen abiertos: imagen algo oscura, y lentitud por la cuota de imágenes de Google (muchos errores 429).
+
+## Pendientes al cierre del 29-dic-2026
+
+**Por hacer tú**
+- [ ] Confirmar en la Biblioteca de audio de YouTube que las 5 pistas son «Atribución no necesaria». Suenan también en idiomas y curso; para usarlas solo en motivación, moverlas a `assets/musica/motivacion/`.
+- [ ] Ver `largo-17ee51bb` (privado en YouTube) y comprobar qué miniatura tiene.
+- [ ] Probar en el navegador el selector de modelo de imagen (shorts, imágenes, curso y largo).
+
+**Por validar en el próximo video largo**
+- [ ] Que las imágenes sigan la historia y no salgan pantallas partidas ni interfaces. Solo se probó con respuestas simuladas.
+- [ ] Que la pregunta no salga duplicada con el subtítulo.
+- `largo-eecf7c36` se queda como está, por decisión del 29-dic: conserva esos fallos y no conviene publicarlo.
+
+**Por implementar**
+- [ ] Imagen algo oscura: muchas escenas nocturnas (7).
+- [ ] Muchos errores 429 de Google al generar imágenes: probar a subir `LARGO_SEGUNDOS_ENTRE_IMAGENES` o pedir más cuota.
+- [ ] Render lento: 20 min para 5:31 de video (15).
+- [ ] Título del principio repetido en tarjeta y subtítulo, igual que pasaba con la pregunta.
+- [ ] Texto inventado y personajes equivocados: el control de calidad no los detecta (14).
+- [ ] Comparar voces de Google y OpenAI (6), imagen de referencia del protagonista (3) y revisión global del guion (13).
+- [ ] Pasar a `gemini-3.1-flash-image` cuando Google apague el 2.5 (16): instrucciones en `CLAUDE.md`.
+- [ ] Revisión periódica de APIs y precios: tocaba el 14-oct-2026.
 
 Lo que sigue es el diagnóstico original, con las líneas de código de ese momento.
 
@@ -48,7 +84,7 @@ La base es buena: guion con historia y principios, subtítulos sincronizados pal
 | 13 | El guion no tiene revisión global | **[C]** Se escribe sección a sección y no hay pasada final | Medio | Medio | **[H]** ≈$0.05–0.10 |
 | 14 | El control de calidad es solo técnico | **[C]** Mira 4 fotogramas ([qaVideo.js:5](services/qaVideo.js#L5)) y, por defecto, solo avisa. No comprueba barras, texto, oscuridad ni personaje | Alto | Medio | $0 lo técnico; más si revisa con IA |
 | 15 | Render lento | **[C]** Pasaron unos 39 min entre la última imagen y el MP4 de 6 min. **[H]** El video en curso tardaría cerca de 1 h | Flujo | Medio | $0 |
-| 16 | Modelo de Gemini con retirada anunciada | La documentación de Google, vista en resultados de búsqueda, indica 2-oct-2026 para `gemini-2.5-flash-image`; hoy **[C]** todavía responde. Mencionan `gemini-3.1-flash-image` como relevo, en versión preliminar | Riesgo de otra parada | Bajo | Por confirmar |
+| 16 | Modelo de Gemini con retirada anunciada | La documentación de Google, vista en resultados de búsqueda, indica 2-oct-2026 para `gemini-2.5-flash-image`; hoy **[C]** todavía responde. Mencionan `gemini-3.1-flash-image` como relevo, en versión preliminar (el 29-dic ya figura como estable) | Riesgo de otra parada | Bajo | $0.067 por imagen frente a $0.039: unos $1.8 más con 63 imágenes |
 
 ## Skills: no instalar ninguna por ahora
 

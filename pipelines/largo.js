@@ -6,6 +6,7 @@ const { v4: uuidv4 } = require('uuid');
 const seg = require('../middleware/seguridad');
 const { IDIOMAS_CURSO, NIVELES } = require('../utils/constantes');
 const { generarGuionLargo, limpiarEtiquetas } = require('../services/guionLargo');
+const { recordarGuion, leerMemoria } = require('../services/memoriaGuiones');
 const { cargarPerfilLargo, ID_PERFIL_DEFECTO, SEG_IMAGEN_MIN, SEG_IMAGEN_MAX } = require('../services/perfilesLargo');
 const { generarAudioLargo, formatearTiempo } = require('../services/audioLargo');
 const { agruparEscenas, dirigirArte, generarImagenesEscenas, escribirAss } = require('../services/escenasLargo');
@@ -356,7 +357,8 @@ async function ejecutarSinCola(p, emit, { estado: previo = null } = {}) {
       guion.secciones.forEach((s, i) => emit('seccion_lista', { n: i + 1, total: guion.secciones.length, titulo: s.titulo, palabras: s.palabras }));
     } else {
       emit('progreso', { paso: 1, mensaje: `Diseñando el esquema ${esIdiomas ? 'de la lección' : 'del video'}...` });
-      guion = await generarGuionLargo({ tema, idioma, nivel, minutos, formato, palabras: p.palabras, perfil }, async (ev) => {
+      const memoria = perfil.memoria ? leerMemoria(nicho, { excluirId: id, pedido: `${tema} ${p.palabras || ''}` }) : null;
+      guion = await generarGuionLargo({ tema, idioma, nivel, minutos, formato, palabras: p.palabras, perfil, memoria }, async (ev) => {
         if (ev.tipo === 'esquema') {
           emit('esquema_listo', { titulo: ev.esquema.titulo, secciones: ev.esquema.secciones.map(s => s.titulo) });
         } else {
@@ -364,6 +366,13 @@ async function ejecutarSinCola(p, emit, { estado: previo = null } = {}) {
           console.log(`[${ts()}] Largo ${id}: sección ${ev.indice + 1}/${ev.total} (${ev.seccion.palabras} palabras)`);
         }
       });
+      if (perfil.memoria) {
+        try {
+          recordarGuion({ id, nicho, guion });
+        } catch (err) {
+          console.warn(`[${ts()}] Largo ${id}: no se pudo guardar la memoria de guiones: ${err.message}`);
+        }
+      }
     }
 
     // The script lives in the checkpoint, so a missing .txt is rewritten instead of paying for a new script
@@ -406,7 +415,7 @@ async function ejecutarSinCola(p, emit, { estado: previo = null } = {}) {
       } else {
         emit('progreso', { paso: 2, mensaje: `Sintetizando audio (${tts}, ${formato === 'dialogo' ? '2 voces' : 'voz ' + genero})...` });
         const audio = await generarAudioLargo(guion.secciones, rutaMp3, {
-          formato, genero, tts, idioma, dirTrabajo, ttsInstrucciones: perfil.ttsInstrucciones,
+          formato, genero, tts, idioma, dirTrabajo, ttsInstrucciones: perfil.ttsInstrucciones, pausas: perfil.pausas,
         }, (hechos, total) => {
           emit('audio_progreso', { hechos, total });
         });
